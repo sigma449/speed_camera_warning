@@ -14,6 +14,8 @@ struct SpeedCamApp: App {
                     BeepSettingsGalleryView()
                 } else if model.showGallery, ProcessInfo.processInfo.arguments.contains("-gallerySavedPlaces") {
                     SavedPlacesGalleryView()
+                } else if model.showGallery, ProcessInfo.processInfo.arguments.contains("-galleryTripLog") {
+                    TripLogGalleryView()
                 } else if model.showGallery, #available(iOS 17, *) {
                     GalleryRoot()
                 } else {
@@ -24,6 +26,7 @@ struct SpeedCamApp: App {
             .onAppear { model.onAppear() }
             .onChange(of: scenePhase) { phase in
                 if phase == .active { model.sceneBecameActive() }
+                if phase == .background { model.sceneEnteredBackground() }
             }
             .preferredColorScheme(.dark)
         }

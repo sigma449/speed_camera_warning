@@ -1,19 +1,13 @@
 import os
 import SpeedCamCore
 import SwiftUI
-import UIKit
-
-private struct UserCameraShare: Identifiable {
-    let id = UUID()
-    let urls: [URL]
-}
 
 struct UserCameraEditsView: View {
     @EnvironmentObject private var model: AppModel
     var initialSection: String? = nil
     @State private var editor: UserCameraEditorRequest?
     @State private var deleting: Camera?
-    @State private var share: UserCameraShare?
+    @State private var share: ShareFiles?
     @State private var exportDirectory: URL?
     @State private var errorMessage: String?
 
@@ -100,7 +94,7 @@ struct UserCameraEditsView: View {
             }
         }
         .sheet(item: $share, onDismiss: cleanupExport) { item in
-            UserCameraShareSheet(urls: item.urls) { message in
+            ShareSheet(urls: item.urls) { message in
                 errorMessage = message
                 Logger(subsystem: "tw.speedcammap.app", category: "userCameras")
                     .error("分享失敗：\(message, privacy: .public)")
@@ -188,7 +182,7 @@ struct UserCameraEditsView: View {
                 // 加 UTF-8 BOM：Windows Excel 直接開才不會亂碼；管線讀檔本來就會去掉 BOM
                 try (Data([0xEF, 0xBB, 0xBF]) + Data(exported.csv.utf8)).write(to: csv, options: .atomic)
                 try exported.json.write(to: json, options: .atomic)
-                share = UserCameraShare(urls: [csv, json])
+                share = ShareFiles(urls: [csv, json])
             } catch {
                 cleanupExport()
                 throw error
@@ -207,21 +201,4 @@ struct UserCameraEditsView: View {
                 .error("匯出暫存檔清除失敗：\(error.localizedDescription, privacy: .public)")
         }
     }
-}
-
-private struct UserCameraShareSheet: UIViewControllerRepresentable {
-    let urls: [URL]
-    let onError: (String) -> Void
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        let controller = UIActivityViewController(activityItems: urls, applicationActivities: nil)
-        controller.completionWithItemsHandler = { _, _, _, error in
-            if let error {
-                DispatchQueue.main.async { onError(error.localizedDescription) }
-            }
-        }
-        return controller
-    }
-
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

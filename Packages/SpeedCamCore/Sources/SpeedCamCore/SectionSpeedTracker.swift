@@ -154,8 +154,7 @@ public final class SectionSpeedTracker {
         var time: Date
     }
 
-    /// 進入起點範圍後，等到「最接近起點」的那一刻才開始計時（和照相點位置一致），
-    /// 避免提早計時導致倒數偏短。
+    /// 等待順向越過起點；無法內插時保留最接近起點的定位作為備案。
     private struct Arming {
         var section: SpeedSection
         var minDistance: Double
@@ -276,7 +275,7 @@ public final class SectionSpeedTracker {
 
         if active != nil {
             advance(fix: fix, previousFix: previousFix, events: &events)
-        } else if let entered = updateArming(fix) ?? lateEntry(fix) {
+        } else if let entered = updateArming(fix, previousFix: previousFix) ?? lateEntry(fix) {
             begin(entered, events: &events)
             // 啟動時可能已經過了起點幾秒，立刻檢查倒數提醒。
             advance(fix: fix, previousFix: previousFix, events: &events)
@@ -462,7 +461,7 @@ public final class SectionSpeedTracker {
     }
 
     /// 處理「接近起點」階段；確定通過起點時回傳啟動後的狀態。
-    private func updateArming(_ fix: VehicleFix) -> Active? {
+    private func updateArming(_ fix: VehicleFix, previousFix: VehicleFix?) -> Active? {
         guard let heading = lastCourse, fix.speedKmh >= settings.minimumSpeedForCourse else {
             arming = nil
             return nil
@@ -473,7 +472,7 @@ public final class SectionSpeedTracker {
                 arming = nil
                 return nil
             }
-            let progress = gateProgress(of: arm.section, point: fix.point)
+            let progress = gateProgress(at: arm.section.start, heading: arm.section.entryHeading, point: fix.point)
             if d < arm.minDistance {
                 arm.minDistance = d
                 arm.minTime = fix.timestamp
@@ -482,6 +481,11 @@ public final class SectionSpeedTracker {
             let passedStart = progress.along >= 0 && progress.lateral <= onPathDistance
             if passedStart {
                 arming = nil
+                if let previous = previousFix,
+                   let crossing = gateCrossing(at: arm.section.start, heading: arm.section.entryHeading,
+                                               from: previous, to: fix) {
+                    return makeActive(arm.section, startTime: crossing.time, point: crossing.point, lastTime: crossing.time)
+                }
                 let startTime = d <= 5 ? fix.timestamp : arm.minTime
                 let startPoint = d <= 5 ? fix.point : arm.minPoint
                 return makeActive(arm.section, startTime: startTime, point: startPoint, lastTime: startTime)
@@ -496,7 +500,8 @@ public final class SectionSpeedTracker {
 
         for s in sections where recentlyFinished[s.id] == nil {
             let d = GeoMath.distance(fix.point, s.start)
-            guard d <= settings.sectionGateRadius, gateProgress(of: s, point: fix.point).along <= 0 else { continue }
+            guard d <= settings.sectionGateRadius,
+                  gateProgress(at: s.start, heading: s.entryHeading, point: fix.point).along <= 0 else { continue }
             // 有起點道路方向（里程牌計算）就用它；否則用起終點直線方向。兩者都只要求 90° 以內。
             guard GeoMath.angleDifference(heading, s.entryHeading) <= 90 else { continue }
             arming = Arming(section: s, minDistance: d, minTime: fix.timestamp, minPoint: fix.point)
@@ -505,10 +510,43 @@ public final class SectionSpeedTracker {
         return nil
     }
 
-    private func gateProgress(of s: SpeedSection, point: GeoPoint) -> (along: Double, lateral: Double) {
-        let distance = GeoMath.distance(s.start, point)
-        let angle = (GeoMath.bearing(from: s.start, to: point) - s.entryHeading) * .pi / 180
+    private func gateProgress(at gate: GeoPoint, heading: Double, point: GeoPoint) -> (along: Double, lateral: Double) {
+        let distance = GeoMath.distance(gate, point)
+        let angle = (GeoMath.bearing(from: gate, to: point) - heading) * .pi / 180
         return (distance * cos(angle), abs(distance * sin(angle)))
+    }
+
+    private func gateCrossing(at gate: GeoPoint, heading: Double, from previous: VehicleFix,
+                              to fix: VehicleFix) -> (time: Date, point: GeoPoint)? {
+        let duration = fix.timestamp.timeIntervalSince(previous.timestamp)
+        guard duration > 0, duration < gpsGapSeconds,
+              previous.horizontalAccuracy <= 50, fix.horizontalAccuracy <= 50 else { return nil }
+        let before = gateProgress(at: gate, heading: heading, point: previous.point).along
+        let after = gateProgress(at: gate, heading: heading, point: fix.point).along
+        guard before < 0, after >= 0 else { return nil }
+        let t = -before / (after - before)
+        let point = GeoPoint(lat: previous.point.lat + (fix.point.lat - previous.point.lat) * t,
+                             lon: previous.point.lon + (fix.point.lon - previous.point.lon) * t)
+        return (previous.timestamp.addingTimeInterval(duration * t), point)
+    }
+
+    private func endCrossing(of a: Active, from previous: VehicleFix, to fix: VehicleFix) -> Date? {
+        let s = a.section
+        guard fix.speedKmh >= settings.minimumSpeedForCourse,
+              GeoMath.project(s.end, ontoSegment: previous.point, fix.point).distance <= settings.sectionGateRadius
+        else { return nil }
+        let heading = s.exitHeading
+        guard let crossing = gateCrossing(at: s.end, heading: heading, from: previous, to: fix) else { return nil }
+        if let course = fix.course, course >= 0 {
+            guard GeoMath.angleDifference(course, heading) <= 60 else { return nil }
+        }
+        if GeoMath.distance(previous.point, fix.point) >= 3 {
+            let movement = GeoMath.bearing(from: previous.point, to: fix.point)
+            guard GeoMath.angleDifference(movement, heading) <= 60 else { return nil }
+        }
+        let pathLength = GeoMath.length(of: s.displayPath)
+        let length = pathLength > 0 ? min(s.lengthMeters, pathLength) : s.lengthMeters
+        return a.traveled >= 0.6 * length ? crossing.time : nil
     }
 
     private func advance(fix: VehicleFix, previousFix: VehicleFix?, events: inout [SectionEvent]) {
@@ -552,7 +590,7 @@ public final class SectionSpeedTracker {
             events.append(.overspeedBeep)
         }
 
-        // 終點判定：進入終點範圍後開始遠離，或行駛距離明顯超過區間長度。
+        // 正常定位優先用順向越線；被距離累計截短的 GPS 跳點不可拿來內插終點。
         let dEnd = GeoMath.distance(fix.point, a.section.end)
         if dEnd <= settings.sectionGateRadius * 3 && dEnd < a.minEndDistance {
             a.minEndDistance = dEnd
@@ -562,10 +600,12 @@ public final class SectionSpeedTracker {
         let overshot = a.traveled >= a.section.lengthMeters + 150
             && a.minEndDistance <= settings.sectionGateRadius * 3
 
+        let crossingTime = previousFix.flatMap { previous in
+            step <= plausibleMax ? endCrossing(of: a, from: previous, to: fix) : nil
+        }
         let recoveredEndTime = previousFix.flatMap { endCrossingDuringGap(of: a.section, from: $0, to: fix) }
-        if leftEndGate || overshot || recoveredEndTime != nil {
-            // 以最接近終點那一刻的時間計算平均速度（和終點照相的位置一致）。
-            let endTime = recoveredEndTime ?? a.minEndTime ?? fix.timestamp
+        if crossingTime != nil || leftEndGate || overshot || recoveredEndTime != nil {
+            let endTime = crossingTime ?? recoveredEndTime ?? a.minEndTime ?? fix.timestamp
             let total = endTime.timeIntervalSince(a.startTime)
             let avgKmh = total > 0 ? SpeedUnit.kmh(fromMps: a.section.lengthMeters / total) : 0
             if a.isOverspeed { events.append(.overspeedEnded) }

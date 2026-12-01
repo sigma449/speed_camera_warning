@@ -294,6 +294,13 @@ public struct SpeedSection: Codable, Hashable, Identifiable, Sendable {
     /// 判斷是否同方向進入區間時使用的方向：有起點道路方向就用它，否則用起終點直線方向。
     public var entryHeading: Double { startHeading ?? heading }
 
+    /// 從路形末端往回 40 公尺的內插點看向終點門架；沒有路形時用起終點直線方位。
+    public var exitHeading: Double {
+        guard let path, path.count >= 2 else { return heading }
+        let before = RoadSnapping.point(along: Array(path.reversed()), at: 40)
+        return GeoMath.bearing(from: before, to: end)
+    }
+
     /// 同一段區間的兩個方向（id 結尾 -f／-r）共用的群組 ID，用於個別容許值設定。
     public var groupID: String {
         if id.hasSuffix("-f") || id.hasSuffix("-r") {

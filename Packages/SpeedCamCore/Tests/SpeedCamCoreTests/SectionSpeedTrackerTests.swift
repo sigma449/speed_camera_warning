@@ -74,6 +74,132 @@ final class SectionSpeedTrackerTests: XCTestCase {
         XCTAssertFalse(within)
     }
 
+    func testOneHertzGateCrossingsInterpolateStartAndCompleteOnFirstFixPastEnd() throws {
+        let s = section(length: 240)
+        let tracker = SectionSpeedTracker(sections: [s])
+        let track = straightTrack(from: origin, bearing: 0, speedKmh: 50, seconds: 35)
+        // 每秒 13.89 m，200 m 起點在 14.4 秒、440 m 終點在 31.68 秒。
+        var entered: [Int] = [], completed: [Int] = []
+        for (second, fix) in track.enumerated() {
+            let result = tracker.process(fix)
+            for event in result.events {
+                switch event {
+                case .entered:
+                    entered.append(second)
+                    let status = try XCTUnwrap(result.status)
+                    XCTAssertEqual(status.earliestExit.timeIntervalSince(t0) - status.minimumSeconds, 14.4, accuracy: 0.1)
+                    XCTAssertEqual(status.traveledMeters, (15 - 14.4) * fix.speedMps, accuracy: 0.1)
+                case let .completed(_, average, _):
+                    completed.append(second)
+                    XCTAssertEqual(average, 50, accuracy: 0.5)
+                default: break
+                }
+            }
+        }
+        XCTAssertEqual(entered, [15])
+        XCTAssertEqual(completed, [32])
+    }
+
+    func testObliqueCrossingUsesGateLineInsteadOfNearestPointOrFinalShortSegment() throws {
+        var s = section(length: 240)
+        // 末 40 m 大致向北，最後 2 m 卻向東；車在門架東側斜向西北穿過。
+        let south = GeoMath.destination(from: s.end, bearing: 180, distance: 40)
+        let west = GeoMath.destination(from: s.end, bearing: 270, distance: 2)
+        s.path = [s.start, south, west, s.end]
+        let tracker = SectionSpeedTracker(sections: [s])
+        _ = runSections(tracker, straightTrack(from: origin, bearing: 0, speedKmh: 36, seconds: 42))
+        let before = GeoMath.destination(from: s.end, bearing: 180, distance: 5)
+        let after = GeoMath.destination(from: s.end, bearing: 0, distance: 5)
+        let a = GeoMath.destination(from: before, bearing: 90, distance: 12)
+        let b = GeoMath.destination(from: after, bearing: 90, distance: 7)
+        let course = GeoMath.bearing(from: a, to: b)
+        let status = try XCTUnwrap(tracker.process(VehicleFix(point: a, speedMps: 10, course: course,
+                                                               timestamp: t0.addingTimeInterval(43))).status)
+        let result = tracker.process(VehicleFix(point: b, speedMps: 10, course: course, timestamp: t0.addingTimeInterval(44)))
+        guard case let .completed(_, average, _)? = result.events.last else { return XCTFail("斜向順行應立即完成") }
+        let elapsed = t0.addingTimeInterval(43.5).timeIntervalSince(status.startTime)
+        XCTAssertEqual(average, SpeedUnit.kmh(fromMps: s.lengthMeters / elapsed), accuracy: 0.02)
+    }
+
+    func testEightyMeterAccuracyKeepsClosestStartAndWaitsUntilLeavingEndGate() throws {
+        let tracker = SectionSpeedTracker(sections: [section(length: 240)])
+        var completed: [Int] = []
+        for (second, sample) in straightTrack(from: origin, bearing: 0, speedKmh: 50, seconds: 36).enumerated() {
+            var fix = sample
+            fix.horizontalAccuracy = 80
+            let result = tracker.process(fix)
+            if second == 15 { XCTAssertEqual(try XCTUnwrap(result.status).startTime, t0.addingTimeInterval(14)) }
+            for case let .completed(_, average, _) in result.events {
+                completed.append(second)
+                XCTAssertEqual(average, 48, accuracy: 0.1, "備案用最近兩筆定位的時間（第 14、32 秒）")
+            }
+        }
+        XCTAssertEqual(completed, [34], "越線後仍須離最近點多 20 m 才由舊規則完成")
+    }
+
+    func testReverseCourseAndBackwardEndGateCrossingDoNotComplete() throws {
+        let s = section(length: 240)
+        let tracker = SectionSpeedTracker(sections: [s])
+        let track = straightTrack(from: origin, bearing: 0, speedKmh: 50, seconds: 32)
+        for fix in track.prefix(32) { _ = tracker.process(fix) }
+        var after = track[32]
+        after.course = 180   // 位移向前，但這筆定位的行向相反。
+        let forward = tracker.process(after)
+        XCTAssertGreaterThan(try XCTUnwrap(forward.status).traveledMeters, 0.6 * s.lengthMeters)
+        var before = track[31]
+        before.timestamp = after.timestamp.addingTimeInterval(1)
+        before.course = 180
+        let backward = tracker.process(before)
+        XCTAssertNotNil(backward.status)
+        XCTAssertFalse((forward.events + backward.events).contains { if case .completed = $0 { return true }; return false })
+        // 兩點都在門架旁，尚不會觸發離開 20 m 備案；再次順向跨線只靠位移方向也可確認。
+        after.timestamp = before.timestamp.addingTimeInterval(1)
+        after.course = nil
+        XCTAssertTrue(tracker.process(after).events.contains { if case .completed = $0 { return true }; return false })
+    }
+
+    func testEarlyPassAcrossNearbyEndGateDoesNotCompleteWindingSection() {
+        let bend = GeoMath.destination(from: origin, bearing: 0, distance: 300)
+        let far = GeoMath.destination(from: bend, bearing: 90, distance: 100)
+        let lastBend = GeoMath.destination(from: origin, bearing: 90, distance: 15)
+        let end = GeoMath.destination(from: lastBend, bearing: 0, distance: 105)
+        let path = [origin, bend, far, lastBend, end]
+        let s = SpeedSection(id: "early-crossing", name: "門架旁折返路形", start: origin, end: end,
+                             lengthMeters: GeoMath.length(of: path), speedLimit: 50, startHeading: 0, path: path)
+        let tracker = SectionSpeedTracker(sections: [s])
+        let events = runSections(tracker, straightTrack(from: origin, bearing: 0, speedKmh: 45, seconds: 9))
+        XCTAssertFalse(events.contains { if case .completed = $0.event { return true }; return false })
+        XCTAssertTrue(tracker.isActive, "才走 112.5 m，即使順向跨過距離僅 15 m 的終點線也不能完成")
+    }
+
+    func testEndCrossingAtGapBoundaryUsesRecoveryProjectionAndAccuracy() throws {
+        let s = section(length: 240)
+        for accuracy in [5.0, 40] {
+            let tracker = SectionSpeedTracker(sections: [s])
+            _ = runSections(tracker, straightTrack(from: origin, bearing: 0, speedKmh: 36, seconds: 42))
+            let south = GeoMath.destination(from: s.end, bearing: 180, distance: 10)
+            let north = GeoMath.destination(from: s.end, bearing: 0, distance: 15)
+            let previous = VehicleFix(point: GeoMath.destination(from: south, bearing: 90, distance: 20),
+                                      speedMps: 10, course: 0, horizontalAccuracy: accuracy,
+                                      timestamp: t0.addingTimeInterval(43))
+            let fix = VehicleFix(point: GeoMath.destination(from: north, bearing: 90, distance: 5),
+                                 speedMps: 10, course: 0, horizontalAccuracy: accuracy,
+                                 timestamp: previous.timestamp.addingTimeInterval(2.5))
+            let status = try XCTUnwrap(tracker.process(previous).status)
+            XCTAssertNotNil(try XCTUnwrap(tracker.tick(now: fix.timestamp)).status)
+            let result = tracker.process(fix)
+            if accuracy == 5 {
+                guard case let .completed(_, average, _)? = result.events.last else { return XCTFail("應在恢復定位時完成") }
+                // 斜跨門架：舊失聯規則取「終點投影在線段的比例」，不同於新規則的沿線分量比例。
+                let t = GeoMath.project(s.end, ontoSegment: previous.point, fix.point).t
+                let elapsed = previous.timestamp.timeIntervalSince(status.startTime) + 2.5 * t
+                XCTAssertEqual(average, SpeedUnit.kmh(fromMps: s.lengthMeters / elapsed), accuracy: 0.01)
+            } else {
+                XCTAssertNotNil(result.status, "剛好 2.5 秒不可套用連續定位的 50 m 精度門檻")
+            }
+        }
+    }
+
     func testStatusShowsCountdownAndSuggestedSpeed() {
         let s = section()
         let tracker = SectionSpeedTracker(sections: [s], settings: strictSettings())

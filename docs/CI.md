@@ -87,12 +87,12 @@ CI 的截圖 `auto`：App／Shared／Widget／`scripts/ci`／`project.yml` 改�
 | 情境 | iOS 26 | iOS 15 |
 |---|---|---|
 | `smoke` | 5 張：啟動、設定、375 pt 照相／區間、過期卡片 | 2 張：啟動、設定 |
-| `gallery` | 橫幅（含導航＋照相 A／B）、窄版／大字、Live Activity、過期、選點、我的照相點、嗶聲滑桿、常用地點與字卡設定 | 我的照相點 47 張、嗶聲滑桿 6 張、常用地點與字卡設定 14 張；不載入 Live Activity |
+| `gallery` | 橫幅（含導航＋照相 A／B）、窄版／大字、Live Activity、過期、選點、我的照相點、嗶聲滑桿、常用地點與字卡設定、行車紀錄 | 我的照相點 47 張、嗶聲滑桿 6 張、常用地點與字卡設定 14 張、行車紀錄 6 張；不載入 Live Activity |
 | `map` | 展示、地圖、選點、預覽、新舊地圖 | 對應舊地圖功能 |
 | `search` | 語言候選、搜尋壓測 | 候選、搜尋壓測 |
-| `full` | 126 張；gallery＋map＋search | 81 張；不含內部對照 |
+| `full` | 132 張；gallery＋map＋search | 87 張；不含內部對照 |
 | `styles` | 明確選取才拍 24 張內部樣式比較 | 2 張內部比較 |
-| `all` | 150 張 | 83 張 |
+| `all` | 156 張 | 89 張 |
 | `none` | 只建置，不宣稱畫面驗收 | 同左 |
 
 沒有縮短展示倒數或外部服務等待。UI-ready 缺失仍警告拍圖；**App 存活查不到、程序被換掉或截圖失敗則失敗**。
@@ -183,6 +183,20 @@ iOS 26 導航＋照相對照：`29`／`49`（一般字級）、`33`／`50`（放
 | 超速 | `49b-banners-navigation-overspeed-badge-375.png` | `50b-banners-navigation-overspeed-badge-large-text-375.png` |
 
 核對 A 的底部細條與 B 的右上小牌位置，B 不應撐高導航卡；超速要有「超速！」，不只看顏色。大字可捲動，不能讓長字擋住操作。
+
+### 行車紀錄截圖
+
+兩版共用 `scripts\ci\trip-log-screenshots.sh`，`gallery`／`full`／`all` 各拍 6 張，不增加 smoke。
+`-gallery -galleryTripLog list|empty|recording` 只用記憶體假資料，不讀寫 `Application Support\TripLogs`。
+檔名中的 `P` 在 iOS 26 是 `52-trip-log`，iOS 15 是 `ios15-20-trip-log`；`T` 是 `normal` 或 `large-text`。均為 375 pt。
+
+| 檔名 | 下載真圖後核對 |
+|---|---|
+| `P-list-T-375.png` | 開關已開、說明可讀；每趟「日期・時長・大小」與分享圖示清楚，「全部刪除」為紅字 |
+| `P-empty-T-375.png` | 開關關閉、空清單說明完整 |
+| `P-recording-T-375.png` | 記錄中那趟標「記錄中」，大字不截斷 |
+
+截圖不證明實際寫檔、鎖屏背景寫入、檔案保護或分享面板；這些須實機確認。
 這些截圖不是操作測試：指定地點後不導航、重開後保留、改名／刪除／排序、切換樣式立即生效，仍須在 iOS 核對。
 
 ### 下載截圖與驗收資料

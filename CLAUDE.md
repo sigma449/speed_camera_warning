@@ -37,6 +37,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - **自行新增／修改／隱藏照相點（2026-11-17）**：選點卡次要新增固定測速／闖紅燈；八方位／四軸雙向／未知正前方30°，近點可靠行向可存實角。H13巡航／導航可靠定位時，回中心上方相機加號一鍵記目前固定點、最後≥8km/h可靠行向、速限nil；背景補路名。8秒確認卡可選40／50／60／70／其他或復原，不停跟隨、不蓋橫幅；卡消失及至少3秒才能再按，本次開啟快速新增點50m內重顯、不重複存。立即套通過冷卻，補速限／地址不清冷卻；未知速限兩段但不嗶，詳情／管理顯「速限未設・只提醒不嗶」。預覽／卡片／表單不顯按鈕，原導航禁選點不變。詳情修改／隱藏／復原，自增可改類型／確認刪除，section不可動。`userCameraEdits.v1.json`本機原子存檔、只有解碼／驗證失敗才改名警告，讀不到（資料保護等）停編輯不改名；Core增量套用，不重設其他相機／區間狀態。設定管理與分享CSV＋核對JSON，不上傳／匯入；CSV斜向退未知軸、空速限仍未知，精確值留JSON，完整規格／操作見SETUP。
 - **區間預告**：接近起點一次；速限 ≥80 用 600 m，其他 300 m。語音「前方300公尺，進入區間測速，速限70」；橫幅／Live Activity 用 `SectionApproach.asCameraTarget`。須從起點後方順向接近（`isHeadingToStart`），反向／橫向不報；分不出平行平面道路。
 - **進入區間的判定**：`SectionSpeedTracker` 通過起點 60 m 範圍開始；GPS 跳過或匝道併入可在區間前 300 m late-entry，以車速回推時間，超過起點 300 m 才上路不算。arming 後仍須順向沿路跨起點；起點前迴轉、橫離、停等漂移不算。
+  **起終點越線（2026-12-01 使用者同意）**：連續可靠定位（間隔 <2.5 秒、兩筆精度 ≤50 m）時，起點與終點都用前後定位內插越線時間；終點順向越過門架線（出口方向取路形末 40 m）、已走 ≥ 公告／路形較短者 60% 即在越線後第一筆完成。不符時沿用最近定位起算、離門架 20 m／超程 150 m／失聯補完成備案。
 - **區間中迴轉**：須精度≤30 m、連續可靠定位、行向逆局部道路且持續後退5秒／60 m；或退起點前>60 m持續3秒。發 `.aborted`、清超速、不套五分鐘完成冷卻；須實過起點重入、禁段內late-entry。無可靠路形只判退起點，不憑跳點／失聯／髮夾彎方位差中止。
   最近投影後驗連續性；正向候選／投影失配／失聯均清反向證據，段內須重新有正向證據才累積，起點延伸線仍可重確認；5秒／60 m、3秒／60 m及精度不變。中途離開距離保護取公告／路形長度較大值、留600／1,000 m餘量，不改倒數／公告長度。fixture保留79段（71 path／8直線）及北宜4回程，插值非完整實車GPS。
 - **隧道裡沒有定位**：每秒呼叫 `SectionSpeedTracker.tick`／`CameraAlertEngine.tick`，超過 2.5 秒沒定位依最後車速／時間延續區間預告、進入、倒數及相機預告／近距；定位恢復接回。
@@ -52,6 +53,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - **區間超速節流**：`sectionOverspeedBeepInterval` 預設 15 秒、`sectionOverspeedVoiceInterval` 預設 30 秒，49／51 km/h 抖動不重設冷卻。歸零清區間超速、不再發區間語音／嗶聲；App／Live Activity 共用 `SectionStatus.isOverspeed`。固定相機預設5秒、可調0.5～10秒，不受歸零影響；容許值／3% 不變，歸零非准許超過道路速限。不新增區間設定頁控制項。
 - **區間建議時速**：剩餘距離÷剩餘最短秒數（速限＋容許值、含安全餘裕），上限速限＋容許值、無條件捨去。手機橫幅大字、超過變橘，每分鐘倒數一起念；Live Activity「建議≤N・均速 M」，170 pt 放不下用「≤N・均 M」；`sectionRemainingMeters`（取 100 m）：240×100 第三行「剩 X km」，兩行尺寸放得下才併入第二行（2026-11-22 使用者：CarPlay 區間資訊太少）。
 - **北宜公路（台9線）**：4 段雙向、表定 40；19–23.1K、26.2–32.2K、33.3–37.2K、56.6–68.6K。前三段用 126156 方向別官方門架／公告長度，保留 `beiyi-N-f/r`／`groupID`／容許值；第 4 段不在該來源，留里程牌端點並列缺口。接路形前裁掉門架外點，不可往回接線造成反向。
+  2026-12-01 Mapillary 街景（往台北序列）：26.2K、32.2K、33.3K 測速桿與座標約 20 m 內相符；19K／23.1K／37.2K 未辨識出設備；第 4 段雨霧、間隔大無法核對，仍待實測。證據 `build\stage-gates\gates-report.md`（未進 repo）。
 - **車種**：汽車／紅黃牌／白牌（`VehicleMode`），舊 `motorcycle` 對應白牌不變，規則在 `RouteRules`。
   - 請求／路線綁車種世代，預覽切換取消重算、完成前禁開始／舊倒數，說明用實際車種；導航切換重規劃，舊結果不得覆新。
   - 紅黃牌避國道／收費，可走快速／高架；先只避收費取多線，排收費／國道，全不符才退避高速。不可直接 `highwayPreference = .avoid`（會擋快速／高架）；免費國2／4／6／8／10用線形排除。
@@ -82,6 +84,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - **搜尋目的地**：`MKLocalSearchCompleter` 邊打邊出候選、快速搜尋（加油站／停車場等）、最近目的地最多 15 筆。搜尋／選候選共用可取消工作，以世代／查詢／畫面存活驗回填；關閉／選定立即失效化，晚到不得改目的地。
 - **常用地點（2026-11-27 使用者要求）**：Core `SavedPlaces`：住家、公司各一（再設即取代），常用最多 20、同名 50 m 內更新不重複，改名 trim／空白回原名／30 字；App `SavedPlaceStore` 存 UserDefaults `savedPlaces.v1`，解碼失敗原值備份 `.unreadable` 一次，未編輯時回前景重讀，只存本機、不上傳／匯出。
   搜尋頁沒輸入時最上「常用」：住家／公司大按鈕＋常用列，已設點了預覽（名稱「住家」「公司」），未設進頁內指定模式（選結果／候選／最近即存、不導航）；最近目的地與已存同名 100 m 內不重列，右滑「加入常用」、長按可設住家／公司。選點卡標題列星號（實心＝50 m 內已存）開選單設住家／公司／常用或移除；設定→常用地點可指定（`SearchView(assigning:)` 存後關閉）、改名、刪除、排序。
+- **行車紀錄（2026-12-01 使用者同意）**：設定「行車紀錄」預設關；開啟後每趟巡航寫 Application Support `TripLogs/trip-*.csv`（Core `TripLog` 九欄：fix／section／camera／note，事件精簡不含 path），檔案保護 completeUntilFirstUserAuthentication、不備份，最多 10 趟／100 MB；只在使用者按分享時離開手機，恢復預設值不動。
 - **地圖選點（第二階段 B）**：17+ `MapFeature`、16 MKMapView的 `selectableMapFeatures`，全版長按任意點、15僅長按。先卡片名稱／地址／原座標，主動作「開始導航」外觀不變、另有中性次要「新增照相點」；按開始導航才進3秒地點／10秒路線預覽，不直導航。導航／預覽禁選點，相機仍詳情、預覽藏相機；開卡停跟隨／自動回中心、藏底部／回中心，只一主動作。反查失敗提示＋log、仍用原座標；取消／改選使舊結果失效。POI／長按／相機分流／清晰度須iOS操作看圖。
 - **區間在地圖上順著路形畫**：里程牌產 `path`（[[緯度, 經度], ...]），Douglas–Peucker 簡化 6 m；`SpeedSection.displayPath` 畫、無 path 用直線，同段雙向只畫一次。`SectionPathSnapper` 以 Apple 貼路：先起終點一次規劃，長度 0.85～1.2 倍／偏路形 ≤200 m 才採，否則每 1.2 km 分段。
   Application Support的 `snappedSectionPaths.v2.json` 按方向別 `section.id`＋有序精確端點簽章驗，端點變重算、不讀v1／跨 `groupID`。每向一次、間隔1.5秒、近中心優先；同步核心不重設倒數。Apple 明確找不到路才記失敗7天；沒網路／伺服器／持續限流不寫快取，10分鐘後重排。背景估長按ID就地套用、保留active／原起時／預告／超速節流／重入及完成冷卻，不覆新路形，長度未變也不重設。
@@ -124,6 +127,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - `-galleryUserCameras place|fixed|fixed-current|redLight|redLight-current|both|official|added|modified|settings|empty`：375pt選點／表單／詳情／管理，15也可用；純記憶體假資料，不碰個人編輯檔。`-galleryBottom`看表單備註／詳情底部／隱藏清單，settings加`-galleryMiddle`看修改清單；完整截圖含兩種字級。
 - `-galleryUserCameras quick-button|quick-confirmation|quick-navigation|quick-camera|quick-section|unset|unset-edit`：行車按鈕／確認卡（含導航、照相、區間同屏）／速限未設詳情與修改表單；375pt、一般／放大字、iOS15也拍。確認卡示例固定顯示、不啟動定位／反查或倒數，不代表手勢／實播驗收。
 - `-galleryBeepInterval min|default|max`：正式嗶聲滑桿的0.5／5／10秒純記憶體設定示例，375pt一般／放大字，iOS15也拍，不讀寫個人偏好。
+- `-galleryTripLog list|empty|recording`：行車紀錄設定頁記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `TripLogs`。
 - `-gallerySavedPlaces search|assign|card|card-menu|settings|rename|banner-style`：常用地點搜尋／指定／選點卡星號與選單／管理／改名及A／B設定，記憶體示例、不讀寫個人地點或偏好；375pt一般／放大字，iOS15也拍。
 - `-search 文字`／`-typeSearch 文字`：搜尋／約45秒輸刪；`-settings` 設定；`-vehicleMode car|motorcycleRedYellow|motorcycleWhite` 車種覆寫不儲存。
 - `-mapCenter 緯度,經度 -mapSpan 度數` 範圍；`-previewTo 緯度,經度,名稱` 預覽；`-selectPlace 緯度,經度,名稱` 正式選點反查、不預覽，與previewTo並用則預覽優先。

@@ -78,6 +78,44 @@ final class SectionPathRegressionTests: XCTestCase {
         }
     }
 
+    func testAllEightBeiyiPathsEnterAndCompleteOnFirstFixPastEachGate() throws {
+        let snapshot = try fixture("sections_2026_11_07", as: Snapshot.self)
+        let speed = SpeedUnit.mps(fromKmh: 45)
+        let phase = 0.25   // 定位取樣晚四分之一秒，讓門架落在兩筆定位之間。
+        for id in (1...4).flatMap({ ["beiyi-\($0)-f", "beiyi-\($0)-r"] }) {
+            let section = try XCTUnwrap(snapshot.sections.first { $0.id == id }, id)
+            let path = section.displayPath
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(section.path, id).count, 2, id)
+            let length = GeoMath.length(of: path)
+            let exit = GeoMath.bearing(from: RoadSnapping.point(along: path, at: length - 40), to: section.end)
+            let before = GeoMath.destination(from: section.start, bearing: section.entryHeading + 180, distance: 150)
+            let after = GeoMath.destination(from: section.end, bearing: exit, distance: 150)
+            let track = [before] + path + [after]
+            let total = GeoMath.length(of: track)
+            let endDistance = GeoMath.distance(before, path[0]) + length
+            let tracker = SectionSpeedTracker(sections: [section])
+            var entered: [Int] = [], completed: [Int] = []
+            for second in 0...Int((total / speed - phase).rounded(.down)) {
+                let along = (Double(second) + phase) * speed
+                let point = RoadSnapping.point(along: track, at: along)
+                let ahead = RoadSnapping.point(along: track, at: min(total, along + 1))
+                let fix = VehicleFix(point: point, speedMps: speed, course: GeoMath.bearing(from: point, to: ahead),
+                                     horizontalAccuracy: 5, timestamp: t0.addingTimeInterval(Double(second) + phase))
+                for event in tracker.process(fix).events {
+                    switch event {
+                    case .entered: entered.append(second)
+                    case .completed: completed.append(second)
+                    case .aborted: XCTFail("\(id) 第 \(second) 筆定位不應中止")
+                    default: break
+                    }
+                }
+            }
+            XCTAssertEqual(entered, [Int((150 / speed - phase).rounded(.up))], id)
+            XCTAssertEqual(completed, [Int((endDistance / speed - phase).rounded(.up))], id)
+            XCTAssertFalse(tracker.isActive, id)
+        }
+    }
+
     func testBeiyiFourReverseReplayHairpinDoesNotAbort() throws {
         let snapshot = try fixture("sections_2026_11_07", as: Snapshot.self)
         let section = try XCTUnwrap(snapshot.sections.first { $0.id == "beiyi-4-r" })

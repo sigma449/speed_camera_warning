@@ -28,6 +28,9 @@ final class AppModel: ObservableObject {
     }
 
     @Published private(set) var isCruising = false
+    @Published private(set) var tripLogEnabled = false
+    let tripRecorder = TripRecorder()
+    private var tripLogStartsOnNextRecord = false
     @Published private(set) var lastFix: VehicleFix?
     @Published private(set) var cameraTarget: CameraTarget?
     @Published private(set) var sectionStatus: SectionStatus?
@@ -185,6 +188,10 @@ final class AppModel: ObservableObject {
         alertEngine = CameraAlertEngine(index: SpatialIndex(cameras: []), settings: loaded)
         sectionTracker = SectionSpeedTracker(sections: [], settings: loaded)
 
+        if !showGallery && !demoMode {
+            tripLogEnabled = UserDefaults.standard.bool(forKey: AppPreferences.tripLogEnabledKey)
+            tripRecorder.discardShare()
+        }
         savedPlacesPersist = !showGallery && !arguments.contains("-gallerySavedPlaces")
         if savedPlacesPersist {
             let stored = SavedPlaceStore.load()
@@ -328,6 +335,10 @@ final class AppModel: ObservableObject {
         }
     }
 
+    func sceneEnteredBackground() {
+        if tripLogEnabled { tripRecorder.flush() }
+    }
+
     func sceneBecameActive() {
         guard !showGallery else { return }
         if savedPlacesPersist && !savedPlacesEdited {
@@ -379,6 +390,7 @@ final class AppModel: ObservableObject {
         let sec = sectionTracker.tick(now: now)
         let cam = alertEngine.tick(now: now)
         guard cam != nil || sec != nil else { return }
+        recordTrip(fix: nil, time: now, section: sec, camera: cam)
 
         if let cam { cameraTarget = cam.target }
         if let sec {
@@ -396,6 +408,23 @@ final class AppModel: ObservableObject {
 
     // MARK: 巡航
 
+    func setTripLogEnabled(_ enabled: Bool) {
+        guard !showGallery, !demoMode, enabled != tripLogEnabled else { return }
+        tripLogEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: AppPreferences.tripLogEnabledKey)
+        tripLogStartsOnNextRecord = enabled && isCruising
+        if !enabled { tripRecorder.stop() }
+    }
+
+    private func recordTrip(fix: VehicleFix?, time: Date, section: SectionResult?, camera: CameraAlertResult?) {
+        guard tripLogEnabled else { return }
+        if tripLogStartsOnNextRecord {
+            tripLogStartsOnNextRecord = false
+            tripRecorder.start(dataGeneratedAt: database.generatedAt)
+        }
+        tripRecorder.record(fix: fix, time: time, sections: section?.events ?? [], cameras: camera?.events ?? [])
+    }
+
     func startCruise() {
         guard !isCruising else { return }
         if demoMode {
@@ -412,6 +441,7 @@ final class AppModel: ObservableObject {
             break
         }
         isCruising = true
+        if tripLogEnabled { tripRecorder.start(dataGeneratedAt: database.generatedAt) }
         UIApplication.shared.isIdleTimerDisabled = true
         alertEngine.reset()
         lastHeadingFix = nil
@@ -432,6 +462,8 @@ final class AppModel: ObservableObject {
         cancelPreview()
         endNavigation(silently: true)
         isCruising = false
+        tripLogStartsOnNextRecord = false
+        if tripLogEnabled { tripRecorder.stop() }
         demoTask?.cancel()
         demoTask = nil
         tickTask?.cancel()
@@ -949,6 +981,7 @@ final class AppModel: ObservableObject {
         // 導航走在高架上：正下方平面路口的非測速照相不提醒（用上一筆定位的進度，最多晚一秒）
         alertEngine.suppressedCameraIDs = navigation.suppressedCameraIDs(for: routeProgress)
         let cam = fix.isReliable ? alertEngine.process(fix) : nil
+        recordTrip(fix: fix, time: fix.timestamp, section: sec, camera: cam)
         let modeMatches = navigationVehicleMode == settings.vehicleMode
         // 導航也一樣：誤差幾百公尺的定位會投影到後面的路段，提早念轉彎或誤判偏離；保留上一次的進度。
         let nav = modeMatches && fix.isReliable ? navigation.process(fix) : nil

@@ -46,6 +46,10 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
         for scenario in ("search", "assign", "card", "card-menu", "settings", "rename", "banner-style"):
             for text in ("normal", "large-text"):
                 assert (tmp_path / "screenshots" / f"{places_prefix}-{scenario}-{text}-375.png").exists()
+        trip_prefix = "ios15-20-trip-log" if entry == "ios15-run.sh" else "52-trip-log"
+        for scenario in ("list", "empty", "recording"):
+            for text in ("normal", "large-text"):
+                assert (tmp_path / "screenshots" / f"{trip_prefix}-{scenario}-{text}-375.png").exists()
         if entry == "screenshots.sh":
             for name in ("29b-banners-navigation-camera-badge-375", "49b-banners-navigation-overspeed-badge-375",
                          "33b-banners-navigation-camera-badge-large-text-375",
@@ -122,4 +126,23 @@ capture_saved_places probe
 ''', cwd=tmp_path, env=environment)
     assert result.returncode != 0, result.stdout + result.stderr
     assert "無法設定常用地點截圖的文字大小" in result.stdout
+    assert "-large-text-375" not in result.stdout
+
+
+@pytest.mark.parametrize("failed_size", ["large", "accessibility-large"])
+def test_trip_log_capture_does_not_claim_large_text_if_setting_the_size_fails(tmp_path, failed_size):
+    _, environment = shell_workspace(tmp_path)
+    environment["FAILED_SIZE"] = failed_size
+    result = bash("-c", '''
+set -euo pipefail
+source scripts/ci/trip-log-screenshots.sh
+UDID=test-device
+launch_app() { :; }
+sleep() { :; }
+shot() { printf '%s\\n' "$1"; }
+xcrun() { [[ "${!#}" != "${FAILED_SIZE}" ]]; }
+capture_trip_log probe
+''', cwd=tmp_path, env=environment)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "無法設定行車紀錄截圖的文字大小" in result.stdout
     assert "-large-text-375" not in result.stdout
