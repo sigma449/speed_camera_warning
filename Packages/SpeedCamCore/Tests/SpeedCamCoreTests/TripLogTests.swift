@@ -37,6 +37,15 @@ final class TripLogTests: XCTestCase {
                        "\(stamp),camera,,,,,,,near id=cam dist=101 afterPre=1")
     }
 
+    func testBarometerRowsKeepCentimetersAndBlankNonFiniteValues() {
+        XCTAssertEqual(TripLog.row(time: time, relativeAltitude: -8.456, pressureKPa: 101.2346),
+                       "\(stamp),baro,,,,,,,rel=-8.46 kPa=101.235")
+        XCTAssertEqual(TripLog.row(time: time, absoluteAltitude: 12.346, accuracy: 4.5, precision: 0.25),
+                       "\(stamp),alt,,,,,,,alt=12.35 acc=4.50 prec=0.25")
+        XCTAssertEqual(TripLog.row(time: time, relativeAltitude: .nan, pressureKPa: .infinity),
+                       "\(stamp),baro,,,,,,,rel= kPa=")
+    }
+
     func testNoteRowEscapesCSVDelimiters() {
         XCTAssertEqual(TripLog.row(time: time, note: "tick"), "\(stamp),note,,,,,,,tick")
         for (raw, escaped) in [("a,b", "\"a,b\""), ("a\"b", "\"a\"\"b\""), ("a\nb", "\"a\nb\""),

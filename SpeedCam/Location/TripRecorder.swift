@@ -94,6 +94,31 @@ final class TripRecorder {
         }
     }
 
+    /// 氣壓計相對高度（`BarometerRecorder` 從自己的佇列呼叫）。
+    func record(time: Date, relativeAltitude: Double, pressureKPa: Double) {
+        append(TripLog.row(time: time, relativeAltitude: relativeAltitude, pressureKPa: pressureKPa))
+    }
+
+    /// iOS 15 起的系統絕對高度。
+    func record(time: Date, absoluteAltitude: Double, accuracy: Double, precision: Double) {
+        append(TripLog.row(time: time, absoluteAltitude: absoluteAltitude, accuracy: accuracy, precision: precision))
+    }
+
+    func record(note: String, time: Date = Date()) {
+        append(TripLog.row(time: time, note: note))
+    }
+
+    /// 本趟未開始或已停止時直接丟棄，和定位列相同。
+    private func append(_ row: String) {
+        queue.async {
+            guard self.handle != nil else { return }
+            self.writing {
+                self.buffer.append(row)
+                if self.buffer.count >= 20 { try self.writeBuffer() }
+            }
+        }
+    }
+
     func flush() {
         queue.sync { writing { try writeBuffer() } }
     }

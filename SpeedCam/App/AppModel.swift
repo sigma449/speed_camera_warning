@@ -30,6 +30,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var isCruising = false
     @Published private(set) var tripLogEnabled = false
     let tripRecorder = TripRecorder()
+    private let barometer = BarometerRecorder()
     private var tripLogStartsOnNextRecord = false
     @Published private(set) var lastFix: VehicleFix?
     @Published private(set) var cameraTarget: CameraTarget?
@@ -413,14 +414,25 @@ final class AppModel: ObservableObject {
         tripLogEnabled = enabled
         UserDefaults.standard.set(enabled, forKey: AppPreferences.tripLogEnabledKey)
         tripLogStartsOnNextRecord = enabled && isCruising
-        if !enabled { tripRecorder.stop() }
+        if enabled { barometer.requestPermissionIfNeeded() } else { stopTripLog() }
+    }
+
+    /// 行車紀錄與氣壓計一起開關；氣壓只寫進紀錄，不影響提醒。
+    private func startTripLog() {
+        tripRecorder.start(dataGeneratedAt: database.generatedAt)
+        barometer.start(recorder: tripRecorder)
+    }
+
+    private func stopTripLog() {
+        barometer.stop()
+        tripRecorder.stop()
     }
 
     private func recordTrip(fix: VehicleFix?, time: Date, section: SectionResult?, camera: CameraAlertResult?) {
         guard tripLogEnabled else { return }
         if tripLogStartsOnNextRecord {
             tripLogStartsOnNextRecord = false
-            tripRecorder.start(dataGeneratedAt: database.generatedAt)
+            startTripLog()
         }
         tripRecorder.record(fix: fix, time: time, sections: section?.events ?? [], cameras: camera?.events ?? [])
     }
@@ -441,7 +453,7 @@ final class AppModel: ObservableObject {
             break
         }
         isCruising = true
-        if tripLogEnabled { tripRecorder.start(dataGeneratedAt: database.generatedAt) }
+        if tripLogEnabled { startTripLog() }
         UIApplication.shared.isIdleTimerDisabled = true
         alertEngine.reset()
         lastHeadingFix = nil
@@ -463,7 +475,7 @@ final class AppModel: ObservableObject {
         endNavigation(silently: true)
         isCruising = false
         tripLogStartsOnNextRecord = false
-        if tripLogEnabled { tripRecorder.stop() }
+        if tripLogEnabled { stopTripLog() }
         demoTask?.cancel()
         demoTask = nil
         tickTask?.cancel()

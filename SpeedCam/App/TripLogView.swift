@@ -68,7 +68,7 @@ private struct TripLogForm: View {
             Section {
                 Toggle("記錄行車紀錄", isOn: $enabled).frame(minHeight: 44)
             } footer: {
-                Text("巡航時把每秒位置和提醒時間存在這支手機，方便你回報提醒太早或太晚。只有你按「分享」時才會離開手機；最多保留 10 趟，關掉就不再記錄。")
+                Text("巡航時把每秒位置、氣壓高度和提醒時間存在這支手機，方便你回報提醒太早或太晚。氣壓高度要允許「動作與健身」，不允許仍會記位置。只有你按「分享」時才會離開手機；最多保留 10 趟，關掉就不再記錄。")
             }
             Section("巡航紀錄") {
                 if let entries {

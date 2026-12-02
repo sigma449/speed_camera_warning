@@ -72,4 +72,15 @@ public enum TripLog {
     }
 
     public static func row(time: Date, note: String) -> String { event(time, "note", note) }
+
+    /// 氣壓計：`rel` 是相對本趟開始讀取時的高度變化（公尺），`kPa` 是當下氣壓。
+    /// 天氣會讓相對高度慢慢漂移，只適合比較短時間（例如上下匝道幾十秒）內的變化。
+    public static func row(time: Date, relativeAltitude: Double, pressureKPa: Double) -> String {
+        event(time, "baro", "rel=\(number(relativeAltitude, 2)) kPa=\(number(pressureKPa, 3))")
+    }
+
+    /// iOS 15 起系統融合 GPS 與氣壓的絕對高度（公尺）；acc 為精確度、prec 為解析度（公尺）。
+    public static func row(time: Date, absoluteAltitude: Double, accuracy: Double, precision: Double) -> String {
+        event(time, "alt", "alt=\(number(absoluteAltitude, 2)) acc=\(number(accuracy, 2)) prec=\(number(precision, 2))")
+    }
 }
