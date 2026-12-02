@@ -193,11 +193,12 @@ gh workflow run build-ipa.yml --repo sigma449/speed_camera_warning --ref copilot
 - commit繁中、首行改什麼／內文原因、附Copilot Co-authored-by。
 - 不提交 `docs\speed_camera_detector_test2_1108.docx`／`docs\copilot_review.md`；調查、`build\survey2\`、`build\stage-f\`／原回放唯讀，不回復他人變更／放寬測試。
 
-## 目前進度（2026-11-16）
+## 目前進度（2026-12-02）
 
-`68953b4`已push、驗收者告知完整驗收啟動，**結果未核實，不宣稱iOS／MapKit／IPA／實播通過**。H6本機Python701／Swift287通過、0跳過；僅測試／文件，證據／規格對照 `build\stage-h6\`。
+`9b3ccd9`已push，完整驗收 run 46827592065 全過（iOS26／15、三組replay、IPA）；本機Python 836通過。2026-12-02 開 PR 合併到 main，**合併仍須使用者同意**。
+使用者 11 月下旬實車：大部分正常，剩照相點位正確性與北宜區間起終點太慢（`9030bcb` 改門架越線、待再測）；下列項目未逐項回報，不宣稱已通過。氣壓高架判斷只到第0步收資料，待使用者上下匝道的行車紀錄。
 
-**等週末實機**：鎖屏／停巡航／滑掉分開看2分鐘過期／定位箭頭；全版選點／反查／相機分流／預覽／VoiceOver；iPhone7背景定位／語音／流暢度、主力跟隨動畫、7與12 Pro提示差；車種／重規劃、提醒時機／方向／近距、隧道GPS／北宜進出、台64晚150 m；CarPlay位置／尺寸／更新／非Dashboard通知與音訊（App未求通知權限、Apple未明說必要性）。
+**待實機**：鎖屏／停巡航／滑掉分開看2分鐘過期／定位箭頭；全版選點／反查／相機分流／預覽／VoiceOver；iPhone7背景定位／語音／流暢度、主力跟隨動畫、7與12 Pro提示差；車種／重規劃、提醒時機／方向／近距、隧道GPS／北宜進出、台64晚150 m；CarPlay位置／尺寸／更新／非Dashboard通知與音訊（App未求通知權限、Apple未明說必要性）。
 
 **已知問題／待辦**：
 - 2026-11-18 全 repo 審查待使用者決定（牽涉已確認規格，未改）：雙向照相冷卻按 id，1 km／10 分內迴轉回程不提醒；區間建議時速近終點因 GPS 累計距離偏長掉到 0；插播用 `stopSpeaking(at: .word)` 可能連新的緊急語音一起清掉（待實機）；迴轉中止後該段 late-entry 要停巡航才恢復。
