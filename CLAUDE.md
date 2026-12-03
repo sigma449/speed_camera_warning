@@ -188,14 +188,14 @@ gh workflow run build-ipa.yml --repo sigma449/speed_camera_warning --ref copilot
 
 ## Git
 
-- **在 `copilot/test2-1108` 開發，尚未合併main；合併須使用者同意，不動main**。
+- **在 `copilot/test2-1108` 開發；2026-12-03 已合併一次到 main，之後再合併仍須使用者同意，平常不動main**。
 - **Copilot只本機commit，不push／觸發workflow**；驗收者負責遠端。
 - commit繁中、首行改什麼／內文原因、附Copilot Co-authored-by。
 - 不提交 `docs\speed_camera_detector_test2_1108.docx`／`docs\copilot_review.md`；調查、`build\survey2\`、`build\stage-f\`／原回放唯讀，不回復他人變更／放寬測試。
 
 ## 目前進度（2026-12-02）
 
-`9b3ccd9`已push，完整驗收 run 46827592065 全過（iOS26／15、三組replay、IPA）；本機Python 836通過。2026-12-02 開 PR 合併到 main，**合併仍須使用者同意**。
+`9b3ccd9`已push，完整驗收 run 46827592065 全過（iOS26／15、三組replay、IPA）；本機Python 836通過。2026-12-03 經使用者同意以 PR #3 合併到 main（`39413cd`）；分支未併回 main，只差 main 的每週資料 `cameras.json`。
 使用者 11 月下旬實車：大部分正常，剩照相點位正確性與北宜區間起終點太慢（`9030bcb` 改門架越線、待再測）；下列項目未逐項回報，不宣稱已通過。氣壓高架判斷只到第0步收資料，待使用者上下匝道的行車紀錄。
 
 **待實機**：鎖屏／停巡航／滑掉分開看2分鐘過期／定位箭頭；全版選點／反查／相機分流／預覽／VoiceOver；iPhone7背景定位／語音／流暢度、主力跟隨動畫、7與12 Pro提示差；車種／重規劃、提醒時機／方向／近距、隧道GPS／北宜進出、台64晚150 m；CarPlay位置／尺寸／更新／非Dashboard通知與音訊（App未求通知權限、Apple未明說必要性）。
