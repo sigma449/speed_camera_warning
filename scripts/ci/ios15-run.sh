@@ -4,12 +4,20 @@
 set -euo pipefail
 
 APP_PATH="${1:?用法：ios15-run.sh path/to/SpeedCam.app}"
+source "$(dirname "${BASH_SOURCE[0]}")/capture-groups.sh"
+configure_capture "${2:-smoke}"
+if [[ "${CAPTURE_PROFILE}" == none ]]; then
+  echo "本次明確略過截圖，不代表畫面驗收通過"
+  exit 0
+fi
 BUNDLE_ID="tw.speedcammap.app"
 OUT="screenshots"
 mkdir -p "${OUT}"
+source "$(dirname "${BASH_SOURCE[0]}")/simulator-checks.sh"
 
 UDID=$(xcrun simctl create "iPhone 7 iOS 15" com.apple.CoreSimulator.SimDeviceType.iPhone-7 com.apple.CoreSimulator.SimRuntime.iOS-15-5)
 echo "模擬器 ${UDID}"
+printf '%s\n' "${UDID}" > "${OUT}/simulator-udid.txt"
 xcrun simctl boot "${UDID}"
 xcrun simctl bootstatus "${UDID}" -b
 xcrun simctl install "${UDID}" "${APP_PATH}"
@@ -23,28 +31,46 @@ launch_app() {
   sleep 2
   xcrun simctl terminate "${UDID}" "${BUNDLE_ID}" 2>/dev/null || true
   sleep 1
-  xcrun simctl launch --terminate-running-process "${UDID}" "${BUNDLE_ID}" "$@"
+  local result
+  result=$(xcrun simctl launch --terminate-running-process "${UDID}" "${BUNDLE_ID}" "$@")
+  echo "${result}"
+  APP_PID="${result##*: }"
+  if [[ ! "${APP_PID}" =~ ^[0-9]+$ ]]; then
+    echo "::error::無法取得 App PID"
+    return 1
+  fi
+}
+
+wait_for_ui() {
+  local marker="$1" output
+  for ((attempt=0; attempt<60; attempt++)); do
+    if ! output=$(xcrun simctl spawn "${UDID}" log show --last 3m --style compact \
+      --predicate "subsystem == \"tw.speedcammap.app\" AND category == \"ui\" AND processID == ${APP_PID}" 2>&1); then
+      echo "::warning::無法讀取本次 App 的畫面狀態；仍繼續截圖"
+      echo "${output}"
+      return 0
+    fi
+    if [[ "${output}" == *"${marker}"* ]]; then
+      sleep 6
+      return 0
+    fi
+    sleep 1
+  done
+  echo "::warning::未取得畫面狀態：${marker}；Apple 路線、搜尋或載入時間可能改變，仍繼續截圖"
+  echo "${output}"
+  return 0
 }
 
 shot() {
+  local status=0
+  assert_running "$1" || status=$?
   xcrun simctl io "${UDID}" screenshot "${OUT}/$1.png"
-  echo "已截圖 $1"
-}
-
-# App 還在不在。一開就閃退的話，launch 本身不會失敗，要這樣才看得出來。
-assert_running() {
-  # 先存成變數再比對：grep -q 比對到就結束，配上 pipefail 會因為 SIGPIPE 被誤判成失敗。
-  local list
-  list=$(xcrun simctl spawn "${UDID}" launchctl list)
-  if ! grep -q "UIKitApplication:${BUNDLE_ID}" <<<"${list}"; then
-    echo "::error::App 在「$1」已經不在執行了（閃退）"
-    # 閃退報告要幾秒才會寫好
-    sleep 8
-    report_crashes || true
-    xcrun simctl spawn "${UDID}" log show --last 2m --style compact --predicate 'process == "SpeedCam"' 2>/dev/null | tail -40 || true
-    exit 1
+  if [[ ! -s "${OUT}/$1.png" ]]; then
+    echo "::error::截圖沒有產生：$1"
+    return 1
   fi
-  echo "「$1」App 正常執行中"
+  echo "已截圖 $1"
+  return "${status}"
 }
 
 report_crashes() {
@@ -72,12 +98,15 @@ PY
   return 1
 }
 
+if selected smoke || selected map; then
 # 1) 一般啟動：自動巡航（CLLocationManager 定位）、MKMapView
 launch_app
 sleep 25
 assert_running "一般啟動"
 shot "ios15-01-cruise"
+fi
 
+if selected map; then
 # 2) 展示模式：假軌跡以 62 km/h 往北開，會碰到照相點提醒、超速、區間倒數
 launch_app -demo
 sleep 22
@@ -88,13 +117,17 @@ shot "ios15-03-demo-near"
 sleep 60
 assert_running "展示模式（區間倒數）"
 shot "ios15-04-demo-section"
+fi
 
+if selected smoke || selected map; then
 # 3) 設定頁（NavigationView、LabeledValue，沒有 Live Activity 那一段）
 launch_app -autoStartCruise NO -settings
 sleep 10
 assert_running "設定頁"
 shot "ios15-05-settings"
+fi
 
+if selected search; then
 # 4) 搜尋候選
 launch_app -autoStartCruise NO -search "台北車站" -AppleLanguages "(zh-Hant-TW)" -AppleLocale zh_TW
 sleep 15
@@ -102,11 +135,15 @@ assert_running "搜尋"
 shot "ios15-06-search"
 
 # 5) 搜尋壓力測試：反覆輸入、刪除約 45 秒
+STRESS_START=$(date "+%Y-%m-%d %H:%M:%S")
 launch_app -autoStartCruise NO -AppleLanguages "(zh-Hant-TW)" -AppleLocale zh_TW -typeSearch "台北車站"
 sleep 55
 assert_running "搜尋壓力測試"
 shot "ios15-07-search-stress"
+check_search_finished ios15 "${STRESS_START}"
+fi
 
+if selected map; then
 # 6) 北宜區間：MKMapView 上畫區間
 launch_app -autoStartCruise NO -mapCenter "24.905,121.695" -mapSpan 0.16
 sleep 30
@@ -130,6 +167,43 @@ launch_app -autoStartCruise NO -vehicleMode motorcycleWhite -previewTo "24.8016,
 sleep 10
 assert_running "機車導航預覽"
 shot "ios15-13-preview-white"
+fi
+
+if selected styles; then
+# iOS 15 的 muted 參數應維持原底圖，白色路線描邊仍可用。
+launch_app -autoStartCruise NO -routeStyleDemo \
+  -routeLineStyle whiteCasing -mapEmphasis muted -routeComparison preview
+wait_for_ui "map comparison ready mode=preview style=whiteCasing emphasis=muted legacy=true source=demo"
+sleep 6
+assert_running "路線描邊與淡化底圖備案"
+shot "ios15-14-route-whiteCasing-muted-fallback"
+
+launch_app -autoStartCruise NO -routeStyleDemo \
+  -routeLineStyle whiteCasing -mapEmphasis muted -routeComparison navigation3D
+wait_for_ui "map comparison ready mode=navigation3D style=whiteCasing emphasis=muted legacy=true source=demo"
+sleep 6
+shot "ios15-16-route-navigation3d-fallback"
+fi
+
+if selected map; then
+launch_app -autoStartCruise NO -selectPlace "25.0478,121.5170,台北車站" \
+  -AppleLanguages "(zh-Hant-TW)" -AppleLocale zh_TW
+wait_for_ui "place selection ready legacy=true"
+sleep 6
+assert_running "地圖選點卡"
+shot "ios15-15-map-selected-place"
+fi
+
+if selected gallery; then
+source "$(dirname "${BASH_SOURCE[0]}")/user-camera-screenshots.sh"
+capture_user_camera_edits "ios15-17-user-camera"
+source "$(dirname "${BASH_SOURCE[0]}")/beep-settings-screenshots.sh"
+capture_beep_settings "ios15-18-beep-interval"
+source "$(dirname "${BASH_SOURCE[0]}")/saved-places-screenshots.sh"
+capture_saved_places "ios15-19-saved-places"
+source "$(dirname "${BASH_SOURCE[0]}")/trip-log-screenshots.sh"
+capture_trip_log "ios15-20-trip-log"
+fi
 
 xcrun simctl spawn "${UDID}" log show --last 20m --style compact \
   --predicate 'subsystem == "tw.speedcammap.app"' 2>/dev/null | grep -E "arguments|appeared|applied|opened|preview|typing|route plan|road_lines" | tail -60 || true

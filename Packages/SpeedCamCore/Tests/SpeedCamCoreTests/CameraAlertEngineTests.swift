@@ -3,6 +3,19 @@ import XCTest
 
 final class CameraAlertEngineTests: XCTestCase {
 
+    func testYinheReportedCameraOnlyAlertsTowardXindianWithoutOverspeed() {
+        let camera = Camera(id: "yinhe", type: .fixed, lat: 24.9555732, lon: 121.5698732,
+                            heading: 240.6, speedLimit: nil, address: "北宜路過銀河社區（往新店）")
+        for heading in [240.6, 60.6] {
+            let start = GeoMath.destination(from: camera.point, bearing: heading + 180, distance: 400)
+            let engine = CameraAlertEngine(index: SpatialIndex(cameras: [camera]))
+            let events = runAlerts(engine, straightTrack(from: start, bearing: heading, speedKmh: 60, seconds: 45))
+            XCTAssertEqual(events.contains { $0.event.isPre }, heading == 240.6)
+            XCTAssertEqual(events.contains { $0.event.isNear }, heading == 240.6)
+            XCTAssertFalse(events.contains { $0.event.isOverspeedStarted || $0.event.isBeep })
+        }
+    }
+
     /// 在起點正北方 distance 公尺處放一支照相機。
     private func camera(_ id: String = "cam", north distance: Double, heading: Double? = 0,
                         limit: Int? = 50, type: CameraType = .fixed, address: String = "測試路") -> Camera {
@@ -12,6 +25,574 @@ final class CameraAlertEngineTests: XCTestCase {
 
     private func engine(_ cams: [Camera], settings: AlertSettings = AlertSettings()) -> CameraAlertEngine {
         CameraAlertEngine(index: SpatialIndex(cameras: cams), settings: settings)
+    }
+
+    func testMobileNoiseAndNonSpeedCamerasOnlyAnnounceOnceWithoutBeeping() {
+        for type in [CameraType.mobile, .noise, .tech] {
+            var cam = camera(north: 1_000, limit: 50, type: type)
+            if type == .tech { cam.enforcementItems = "紅燈右轉、未停讓行人" }
+            let events = runAlerts(engine([cam]), straightTrack(from: origin, bearing: 0, speedKmh: 70, seconds: 80))
+            XCTAssertEqual(events.filter { $0.event.isPre }.count, 1, type.rawValue)
+            XCTAssertEqual(events.first { $0.event.isPre }?.event.distance ?? 0, 300, accuracy: 20)
+            XCTAssertFalse(events.contains { $0.event.isNear || $0.event.isOverspeedStarted || $0.event.isBeep })
+            XCTAssertEqual(events.filter { $0.event.isPassed }.count, 1)
+        }
+    }
+
+    func testRedLightAndTechnologyAlertOncePerStageWithoutOverspeed() {
+        let types: [(CameraType, String?)] = [
+            (.redLight, nil), (.tech, "闖紅燈"), (.tech, "違規停車；闖紅燈及路口淨空"),
+            (.tech, "路口各項違規(闖紅燈、不依標誌標線號誌行駛等)"),
+        ]
+        let thresholds: [(limit: Int?, speed: Double, pre: Double, near: Double)] = [
+            (50, 70, 300, 100), (80, 100, 600, 200),
+            (nil, 70, 300, 100), (nil, 90, 600, 200),
+        ]
+        for (type, items) in types {
+            for th in thresholds {
+                var cam = camera(north: 1_010, limit: th.limit, type: type)
+                cam.enforcementItems = items
+                let events = runAlerts(engine([cam]),
+                    straightTrack(from: origin, bearing: 0, speedKmh: th.speed, seconds: 80))
+                let pre = events.filter { $0.event.isPre }
+                let near = events.filter { $0.event.isNear }
+                XCTAssertEqual(pre.count, 1, "\(type) \(items ?? "") \(th)")
+                XCTAssertEqual(near.count, 1, "\(type) \(items ?? "") \(th)")
+                XCTAssertEqual(pre.first?.event.distance ?? -1, th.pre, accuracy: th.speed / 3.6)
+                XCTAssertEqual(near.first?.event.distance ?? -1, th.near, accuracy: th.speed / 3.6)
+                XCTAssertLessThan(pre.first?.time ?? .infinity, near.first?.time ?? -.infinity)
+                for event in near {
+                    if case let .nearAlert(_, _, afterPre) = event.event { XCTAssertTrue(afterPre) }
+                }
+                XCTAssertEqual(events.filter { $0.event.isPassed }.count, 1)
+                XCTAssertFalse(events.contains { $0.event.isOverspeedStarted || $0.event.isBeep || $0.event.isOverspeedEnded })
+            }
+        }
+    }
+
+    func testRedLightFirstFixInsideNearRangeKeepsFullSpeechWithoutOverspeed() {
+        let scenarios: [(limit: Int?, speed: Double, distance: Double, spoken: String)] = [
+            (50, 90, 91, "100公尺"), (50, 90, 25, "30公尺"),
+            (80, 100, 184, "200公尺"), (nil, 90, 184, "200公尺"),
+        ]
+        for type in [CameraType.redLight, .tech] {
+            for scenario in scenarios {
+                var cam = camera(north: scenario.distance, limit: scenario.limit, type: type)
+                if type == .tech { cam.enforcementItems = "闖紅燈及路口淨空" }
+                let engine = engine([cam])
+                let fix = VehicleFix(point: origin, speedMps: scenario.speed / 3.6, course: 0, timestamp: t0)
+                let result = engine.process(fix)
+                XCTAssertEqual(result.events.count, 1)
+                if case let .nearAlert(_, _, afterPre) = result.events.first {
+                    XCTAssertFalse(afterPre)
+                } else {
+                    XCTFail("首次進入近距範圍應發 near，而非 pre")
+                }
+                XCTAssertEqual(result.target?.phase, .near)
+                XCTAssertEqual(result.target?.isOverspeed, false)
+                let name = type == .redLight ? "闖紅燈照相" : "科技執法"
+                XCTAssertEqual(CameraAnnouncementPolicy.speech(for: result, speedKmh: scenario.speed,
+                    settings: engine.settings), [SpokenAnnouncement(text: "前方\(scenario.spoken)，\(name)", urgent: true)])
+                XCTAssertTrue(engine.process(fix).events.isEmpty)
+            }
+        }
+    }
+
+    func testRedLightAndTechnologyGetNoFixPreAndNearWithoutBeepingOrEarlyPass() {
+        for type in [CameraType.redLight, .tech] {
+            for (distance, address) in [(500.0, "測試路"), (2_500.0, "測試隧道")] {
+                var cam = camera(north: distance, limit: 50, type: type, address: address)
+                if type == .tech { cam.enforcementItems = "違規停車、闖紅燈" }
+                let engine = engine([cam])
+                XCTAssertTrue(engine.process(VehicleFix(point: origin, speedMps: 20, course: 0, timestamp: t0)).events.isEmpty)
+                XCTAssertNil(engine.tick(now: t0.addingTimeInterval(2)))
+                let preTime = (distance - 280) / 20
+                let nearTime = (distance - 90) / 20
+                let pre = engine.tick(now: t0.addingTimeInterval(preTime))
+                let near = engine.tick(now: t0.addingTimeInterval(nearTime))
+                XCTAssertEqual(pre?.events.filter(\.isPre).count, 1)
+                XCTAssertEqual(near?.events.filter(\.isNear).count, 1)
+                XCTAssertEqual(near?.target?.phase, .near)
+                XCTAssertEqual(near?.target?.isOverspeed, false)
+                if let near {
+                    XCTAssertEqual(CameraAnnouncementPolicy.speech(for: near, speedKmh: 72,
+                        settings: engine.settings), [SpokenAnnouncement(text: "100公尺", urgent: true)])
+                }
+                let repeated = engine.tick(now: t0.addingTimeInterval(nearTime + 1))
+                let beyond = engine.tick(now: t0.addingTimeInterval(distance / 20 + 1))
+                XCTAssertEqual(repeated?.events, [])
+                XCTAssertEqual(beyond?.events, [])
+                XCTAssertFalse(((pre?.events ?? []) + (near?.events ?? [])).contains {
+                    $0.isOverspeedStarted || $0.isBeep || $0.isPassed
+                })
+                let after = GeoMath.destination(from: cam.point, bearing: 0, distance: 100)
+                let resumed = engine.process(VehicleFix(point: after, speedMps: 20, course: 0,
+                    timestamp: t0.addingTimeInterval(distance / 20 + 5)))
+                XCTAssertEqual(resumed.events, [.passed(camera: cam)])
+            }
+        }
+    }
+
+    func testNearbyHotspotDoesNotDelayRedLightPreAlertIncludingNoFix() {
+        for type in [CameraType.redLight, .tech] {
+            for useTick in [false, true] {
+                let offset = useTick ? 500.0 : 0
+                var red = camera("red", north: 290 + offset, type: type)
+                if type == .tech { red.enforcementItems = "闖紅燈" }
+                let mobile = camera("mobile", north: 230 + offset, type: .mobile)
+                let engine = engine([mobile, red])
+                let initial = engine.process(VehicleFix(point: origin, speedMps: 20, course: 0, timestamp: t0))
+                let result: CameraAlertResult?
+                if useTick {
+                    XCTAssertTrue(initial.events.isEmpty)
+                    result = engine.tick(now: t0.addingTimeInterval(offset / 20))
+                } else {
+                    result = initial
+                }
+                XCTAssertEqual(result?.target?.camera.id, red.id)
+                XCTAssertEqual(result?.events.filter(\.isPre).count, 1)
+                XCTAssertFalse(result?.target?.isOverspeed ?? true)
+            }
+        }
+    }
+
+    func testFirstFixInsideNearRangeStillUsesSinglePreAlertForHotspot() {
+        let cam = camera(north: 70, limit: 50, type: .mobile)
+        let result = engine([cam]).process(VehicleFix(point: origin, speedMps: 20, course: 0, timestamp: t0))
+        XCTAssertEqual(result.events, [.preAlert(camera: cam, distance: result.target!.distance)])
+        XCTAssertEqual(result.target?.phase, .pre)
+        XCTAssertFalse(result.target?.isOverspeed ?? true)
+    }
+
+    // 原回放的事件定位；彎前樣本與精確方位依同份 route_geometry 及 traveled 還原。
+    private func assertHotspotReplay(point: GeoPoint, matchingHeading: Double, oppositeHeading: Double,
+                                     samples: [(second: Double, lat: Double, lon: Double, course: Double)],
+                                     preSecond: Double, file: StaticString = #filePath, line: UInt = #line) {
+        let matching = Camera(id: "matching", type: .mobile, lat: point.lat, lon: point.lon, heading: matchingHeading)
+        let opposite = Camera(id: "opposite", type: .mobile, lat: point.lat, lon: point.lon, heading: oppositeHeading)
+        let fixes = samples.map {
+            VehicleFix(point: GeoPoint(lat: $0.lat, lon: $0.lon), speedMps: 60 / 3.6, course: $0.course,
+                       timestamp: t0.addingTimeInterval($0.second))
+        }
+        for cameras in [[opposite], [matching], [opposite, matching], [matching, opposite]] {
+            let events = runAlerts(engine(cameras), fixes)
+            let pre = events.filter { $0.event.isPre }
+            let announced = pre.compactMap { timed -> String? in
+                if case let .preAlert(cam, _) = timed.event { return cam.id }
+                return nil
+            }
+            let passed = events.compactMap { timed -> String? in
+                if case let .passed(cam) = timed.event { return cam.id }
+                return nil
+            }
+            let expected = cameras.contains(matching) ? [matching.id] : []
+            XCTAssertEqual(announced, expected, file: file, line: line)
+            XCTAssertEqual(passed, expected, file: file, line: line)
+            if !expected.isEmpty {
+                XCTAssertEqual(pre.first?.time ?? -1, preSecond, accuracy: 0.01, file: file, line: line)
+            }
+            XCTAssertFalse(events.contains { $0.event.isNear || $0.event.isOverspeedStarted || $0.event.isBeep },
+                           file: file, line: line)
+        }
+    }
+
+    func testReplayBeiyi287DoesNotAnnounceOppositeHotspotWhenVeryClose() {
+        let point = GeoPoint(lat: 24.947061, lon: 121.65871)
+        assertHotspotReplay(point: point, matchingHeading: 147.2, oppositeHeading: 327.2, samples: [
+            (194, 24.94870460230898, 121.66146097050338, 295.04215661397),
+            (220, 24.94839425411505, 121.6577252086158, 182.0182075548607),
+            (230, 24.94717153891018, 121.6586169372787, 138.0089225317973),
+            (231, 24.947058413087433, 121.65872528542683, 141.56397824310852),
+        ], preSecond: 220)
+        assertHotspotReplay(point: point, matchingHeading: 147.2, oppositeHeading: 327.2, samples: [
+            (530, 24.948697010616584, 121.6614788921131, 295.04215661397),
+            (556, 24.948412178222107, 121.65772590524601, 182.0182075548607),
+            (566, 24.94718486926805, 121.658603703609, 138.0089225317973),
+            (568, 24.946955055066244, 121.65881575246988, 141.56397824310852),
+        ], preSecond: 556)
+    }
+
+    func testReplayBeiyi355DoesNotAnnounceOppositeHotspotWhenVeryClose() {
+        assertHotspotReplay(point: GeoPoint(lat: 24.93497, lon: 121.687902),
+                           matchingHeading: 68.1, oppositeHeading: 248.1, samples: [
+            (2304, 24.940023266291007, 121.68426610056585, 206.2798286892406),
+            (2346, 24.93531603858042, 121.68605705684874, 112.2818961525398),
+            (2357, 24.934947774826675, 121.68761372360795, 81.91833556677192),
+            (2359, 24.934989917836972, 121.6879410291567, 81.91833556677192),
+        ], preSecond: 2346)
+    }
+
+    func testReplayBeiyi34DoesNotAnnounceOppositeHotspotWhenVeryClose() {
+        assertHotspotReplay(point: GeoPoint(lat: 24.94086, lon: 121.681378),
+                           matchingHeading: 214.6, oppositeHeading: 34.6, samples: [
+            (210, 24.938892909602124, 121.68371426965916, 10.674837795049621),
+            (230, 24.94123506067731, 121.68431835369746, 248.86927913224412),
+            (251, 24.941014113746395, 121.68147318883001, 224.85810433634288),
+            (253, 24.94077716094762, 121.68127425237981, 209.5595724994293),
+        ], preSecond: 230)
+    }
+
+    func testTrackedHotspotCloseKeepsAheadToleranceWhileCheckingHeadingAndAxis() {
+        let directions: [(heading: Double?, axis: Double?)] = [(0, nil), (nil, 0), (nil, nil)]
+        for direction in directions {
+            var cam = camera(north: 500, heading: direction.heading, limit: nil, type: .mobile)
+            cam.axis = direction.axis
+            let e = engine([cam])
+            XCTAssertTrue(e.process(fix(north: 0, at: 0)).events.isEmpty)
+            let side = GeoMath.destination(from: cam.point, bearing: 270, distance: 20)
+            let cross = e.process(VehicleFix(point: side, speedMps: 10, course: 90, timestamp: t0.addingTimeInterval(1)))
+            let unknown = direction.heading == nil && direction.axis == nil
+            XCTAssertEqual(cross.target?.camera.id, unknown ? cam.id : nil)
+            let forward = e.process(VehicleFix(point: side, speedMps: 10, course: 0, timestamp: t0.addingTimeInterval(2)))
+            XCTAssertEqual(forward.target?.camera.id, cam.id, "同向時仍保留極近的前方角度寬容")
+            XCTAssertEqual((cross.events + forward.events).filter(\.isPre).count, 1)
+            let reverse = e.process(VehicleFix(point: side, speedMps: 10, course: 180, timestamp: t0.addingTimeInterval(3)))
+            XCTAssertEqual(reverse.target?.camera.id, direction.heading == nil ? cam.id : nil)
+            XCTAssertFalse(reverse.events.contains(where: \.isPre))
+        }
+    }
+
+    func testNoFixVeryCloseHotspotDoesNotBypassDirectionCheck() {
+        let directions: [(heading: Double?, axis: Double?)] = [(0, nil), (nil, 0), (nil, nil)]
+        for direction in directions {
+            for course in [0.0, 90] {
+                var cam = camera(north: 500, heading: direction.heading, limit: nil, type: .mobile)
+                cam.axis = direction.axis
+                let e = engine([cam])
+                _ = e.process(fix(north: 0, at: 0))
+                let side = GeoMath.destination(from: cam.point, bearing: 270, distance: 29)
+                let last = VehicleFix(point: side, speedMps: 20 / 3.6, course: course, timestamp: t0.addingTimeInterval(1))
+                let result = e.process(last)
+                let estimated = e.tick(now: last.timestamp.addingTimeInterval(3))
+                let relevant = course == 0 || direction.heading == nil && direction.axis == nil
+                XCTAssertEqual(result.target?.camera.id, relevant ? cam.id : nil)
+                XCTAssertEqual(estimated?.target?.camera.id, relevant ? cam.id : nil)
+                XCTAssertEqual((result.events + (estimated?.events ?? [])).filter(\.isPre).count, relevant ? 1 : 0)
+            }
+        }
+    }
+
+    private func assertHotspotDirectionMatrix(useTick: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let offsets = [0.0, 1, 44.9, 45, 45.1, 90, 134.9, 135, 135.1, 180,
+                       224.9, 225, 225.1, 270, 314.9, 315, 315.1, 359]
+        for axisOnly in [false, true] {
+            for base in [0.0, 90, 359] {
+                let first = Camera(id: "a", type: .mobile, lat: origin.lat, lon: origin.lon,
+                                   heading: axisOnly ? nil : base, address: "公告測試點",
+                                   axis: axisOnly ? base.truncatingRemainder(dividingBy: 180) : nil)
+                let second = Camera(id: "b", type: .mobile, lat: origin.lat, lon: origin.lon,
+                                    heading: axisOnly ? nil : GeoMath.normalize(base + 180), address: "同址設備",
+                                    axis: axisOnly ? (base + 90).truncatingRemainder(dividingBy: 180) : nil)
+                for offset in offsets {
+                    let course = GeoMath.normalize(base + offset)
+                    for distance in [29.0, 30, 31] {
+                        for tracked in [false, true] {
+                            for order in [[first], [first, second], [second, first]] {
+                                let e = engine(order)
+                                if useTick { e.settings.generalPreDistance = 1 }
+                                if tracked {
+                                    let before = GeoMath.destination(from: origin, bearing: base + 180, distance: 500)
+                                    XCTAssertTrue(e.process(VehicleFix(point: before, speedMps: 10, course: base,
+                                                                      timestamp: t0)).events.isEmpty, file: file, line: line)
+                                }
+                                let point = GeoMath.destination(from: origin, bearing: course + 180, distance: distance)
+                                let last = VehicleFix(point: point, speedMps: 20 / 3.6, course: course,
+                                                      timestamp: t0.addingTimeInterval(1))
+                                var events = e.process(last).events
+                                let eligible = Set(order.filter { camera in
+                                    guard let direction = camera.heading ?? camera.axis else {
+                                        XCTFail("測試資料必須有行向", file: file, line: line)
+                                        return false
+                                    }
+                                    let angle = abs(course - direction)
+                                    let difference = min(angle, 360 - angle)
+                                    return (camera.heading != nil ? difference : min(difference, abs(180 - difference))) <= 45
+                                }.map(\.id))
+                                if useTick {
+                                    XCTAssertFalse(events.contains(where: \.isPre), file: file, line: line)
+                                    e.settings.generalPreDistance = 300
+                                    events += e.tick(now: last.timestamp.addingTimeInterval(3))?.events ?? []
+                                    events += e.tick(now: last.timestamp.addingTimeInterval(3.1))?.events ?? []
+                                } else {
+                                    events += e.process(VehicleFix(point: point, speedMps: 20 / 3.6, course: course,
+                                                                    timestamp: t0.addingTimeInterval(1.1))).events
+                                }
+                                let announced = events.compactMap { event -> String? in
+                                    if case let .preAlert(camera, _) = event { return camera.id }; return nil
+                                }
+                                let context = "axis=\(axisOnly) base=\(base) course=\(course) distance=\(distance) tracked=\(tracked) tick=\(useTick) order=\(order.map(\.id))"
+                                XCTAssertEqual(announced.count, eligible.isEmpty ? 0 : 1, context, file: file, line: line)
+                                XCTAssertTrue(Set(announced).isSubset(of: eligible), context, file: file, line: line)
+                                let passed = e.process(VehicleFix(
+                                    point: GeoMath.destination(from: origin, bearing: course, distance: 50),
+                                    speedMps: 20 / 3.6, course: course, timestamp: t0.addingTimeInterval(16))).events
+                                let passedIDs = passed.compactMap { event -> String? in
+                                    if case let .passed(camera) = event { return camera.id }; return nil
+                                }
+                                XCTAssertEqual(passedIDs.sorted(), announced.sorted(), context, file: file, line: line)
+                                XCTAssertFalse((events + passed).contains {
+                                    $0.isNear || $0.isOverspeedStarted || $0.isBeep
+                                }, context, file: file, line: line)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func testHotspotHeadingAndAxisProcessMatrixIgnoresAddressWordingAndDataOrder() {
+        assertHotspotDirectionMatrix(useTick: false)
+    }
+
+    func testHotspotHeadingAndAxisTickMatrixIgnoresAddressWordingAndDataOrder() {
+        assertHotspotDirectionMatrix(useTick: true)
+    }
+
+    func testNonMobileTrackedCameraKeepsVeryCloseDirectionFallback() {
+        for type in CameraType.allCases where type != .mobile {
+            let cam = camera(north: 500, heading: 0, limit: nil, type: type)
+            let e = engine([cam])
+            _ = e.process(fix(north: 0, at: 0))
+            let side = GeoMath.destination(from: cam.point, bearing: 270, distance: 29)
+            let last = VehicleFix(point: side, speedMps: 20 / 3.6, course: 90, timestamp: t0.addingTimeInterval(1))
+            let result = e.process(last)
+            XCTAssertEqual(result.target?.camera.id, cam.id, type.rawValue)
+            XCTAssertEqual(result.events.contains(where: \.isNear), cam.usesTwoStageAlert, type.rawValue)
+            XCTAssertEqual(result.events.contains(where: \.isPre), !cam.usesTwoStageAlert, type.rawValue)
+            XCTAssertEqual(e.tick(now: last.timestamp.addingTimeInterval(3))?.target?.camera.id, cam.id, type.rawValue)
+        }
+    }
+
+    func testAdjacentHotspotsEachAnnounceOnceWithoutVoiceSpacingOrOverspeedBeeping() {
+        let cameras = [camera("first", north: 250, type: .mobile),
+                       camera("second", north: 650, type: .mobile),
+                       camera("third", north: 850, type: .mobile)]
+        let events = runAlerts(engine(cameras), straightTrack(from: origin, bearing: 0, speedKmh: 70, seconds: 60))
+        let announced = events.compactMap { timed -> String? in
+            if case let .preAlert(cam, _) = timed.event { return cam.id }
+            return nil
+        }
+        XCTAssertEqual(announced, ["first", "second", "third"])
+        XCTAssertEqual(events.filter { $0.event.isPassed }.count, 3)
+        XCTAssertFalse(events.contains { $0.event.isNear || $0.event.isOverspeedStarted || $0.event.isBeep })
+    }
+
+    func testHotspotAlertsDoNotAffectOtherCameraTypesOrSectionEvents() {
+        for type in [CameraType.fixed, .section, .tech, .noise, .redLight] {
+            let cameras = [camera("hotspot", north: 250, type: .mobile),
+                           camera("other", north: 750, type: type)]
+            let events = runAlerts(engine(cameras), straightTrack(from: origin, bearing: 0, speedKmh: 60, seconds: 70))
+            XCTAssertTrue(events.contains {
+                if case let .preAlert(cam, _) = $0.event { return cam.id == "other" }; return false
+            }, type.rawValue)
+            if type.enforcesSpeed {
+                XCTAssertTrue(events.contains { $0.event.isNear })
+                XCTAssertTrue(events.contains { $0.event.isOverspeedStarted })
+                XCTAssertTrue(events.contains { $0.event.isBeep })
+            }
+        }
+        let section = SpeedSection(id: "s-f", name: "測試", start: camera(north: 600).point,
+                                   end: camera(north: 1_600).point, lengthMeters: 1_000, speedLimit: 50)
+        let tracker = SectionSpeedTracker(sections: [section])
+        let engine = engine([camera(north: 250, type: .mobile)])
+        var sectionEvents: [SectionEvent] = []
+        for fix in straightTrack(from: origin, bearing: 0, speedKmh: 60, seconds: 110) {
+            let result = tracker.process(fix)
+            sectionEvents += result.events
+            _ = engine.process(fix)
+        }
+        XCTAssertEqual(sectionEvents.filter { if case .approaching = $0 { return true }; return false }.count, 1)
+        XCTAssertEqual(sectionEvents.filter { if case .entered = $0 { return true }; return false }.count, 1)
+        XCTAssertEqual(sectionEvents.filter { if case .completed = $0 { return true }; return false }.count, 1)
+        let close = [camera("first", north: 200), camera("unannounced", north: 250)]
+        let regular = self.engine(close)
+        _ = regular.process(fix(north: 0, speedKmh: 60, at: 0))
+        let passed = regular.process(fix(north: 300, speedKmh: 60, at: 1)).events
+        XCTAssertTrue(passed.contains(.passed(camera: close[1])), "非熱點的既有通過事件不因是否播過語音而改變")
+    }
+
+    func testKnownHotspotHeadingWinsOverUnresolvedAxisAtExactlyTheSamePoint() {
+        let forward = camera("toward-yilan", north: 250, heading: 0, type: .mobile)
+        var unresolved = forward
+        unresolved.id = "toward-xindian-unresolved"
+        unresolved.heading = nil
+        unresolved.axis = 0
+        for order in [[unresolved, forward], [forward, unresolved]] {
+            let result = engine(order).process(VehicleFix(point: origin, speedMps: 20, course: 0, timestamp: t0))
+            XCTAssertEqual(result.target?.camera.id, forward.id)
+            XCTAssertEqual(result.events.filter(\.isPre).count, 1)
+            let fromNorth = GeoMath.destination(from: forward.point, bearing: 0, distance: 250)
+            let reverse = engine(order).process(VehicleFix(point: fromNorth, speedMps: 20, course: 180, timestamp: t0))
+            XCTAssertEqual(reverse.target?.camera.id, unresolved.id)
+        }
+    }
+
+    func testHotspotsOnKnownSectionStillAlertWithDirectionFiltering() {
+        let start = camera(north: 500).point
+        let end = camera(north: 2_500).point
+        let section = SpeedSection(id: "s-f", name: "測試", start: start, end: end,
+                                   lengthMeters: 2_000, speedLimit: 50)
+        let directions: [(heading: Double?, axis: Double?, alerts: Bool)] = [
+            (0, nil, true), (nil, 0, true), (180, nil, false), (90, nil, false),
+        ]
+        for direction in directions {
+            var cam = camera(north: 1_500, heading: direction.heading, type: .mobile)
+            cam.axis = direction.axis
+            let engine = engine([cam])
+            engine.sections = [section]
+            XCTAssertFalse(engine.isCoveredBySection(cam))
+            let events = runAlerts(engine, straightTrack(from: origin, bearing: 0, speedKmh: 70, seconds: 100))
+            XCTAssertEqual(events.filter { $0.event.isPre }.count, direction.alerts ? 1 : 0)
+            XCTAssertFalse(events.contains { $0.event.isNear || $0.event.isOverspeedStarted || $0.event.isBeep })
+        }
+    }
+
+    func testActiveSectionKeepsInsideAndBeyondEndpointHotspotPreAlerts() {
+        let section = SpeedSection(id: "s-f", name: "測試", start: camera(north: 600).point,
+                                   end: camera(north: 1_600).point, lengthMeters: 1_000, speedLimit: 50)
+        let tracker = SectionSpeedTracker(sections: [section])
+        let cameras = [camera("inside", north: 1_000, type: .mobile),
+                       camera("beyond-end", north: 1_850, type: .mobile)]
+        let engine = engine(cameras)
+        engine.sections = [section]
+        var announced: [String] = []
+        var sectionEvents: [SectionEvent] = []
+        for fix in straightTrack(from: origin, bearing: 0, speedKmh: 36, seconds: 210) {
+            sectionEvents += tracker.process(fix).events
+            let result = engine.process(fix)
+            for event in result.events {
+                if case let .preAlert(cam, _) = event {
+                    announced.append(cam.id)
+                    XCTAssertTrue(tracker.isActive, cam.id)
+                }
+            }
+            XCTAssertFalse(result.events.contains { $0.isNear || $0.isOverspeedStarted || $0.isBeep })
+        }
+        XCTAssertEqual(announced, ["inside", "beyond-end"])
+        XCTAssertEqual(sectionEvents.filter { if case .approaching = $0 { return true }; return false }.count, 1)
+        XCTAssertEqual(sectionEvents.filter { if case .entered = $0 { return true }; return false }.count, 1)
+        XCTAssertEqual(sectionEvents.filter { if case .completed = $0 { return true }; return false }.count, 1)
+    }
+
+    func testAdjacentHotspotsStillAlertDuringSectionNoFixCountdown() {
+        let section = SpeedSection(id: "s-f", name: "測試隧道", start: camera(north: 200).point,
+                                   end: camera(north: 2_200).point, lengthMeters: 2_000, speedLimit: 50)
+        let tracker = SectionSpeedTracker(sections: [section])
+        let engine = engine([camera("first", north: 900, type: .mobile),
+                             camera("second", north: 1_300, type: .mobile)])
+        engine.sections = [section]
+        for fix in straightTrack(from: origin, bearing: 0, speedKmh: 36, seconds: 30) {
+            _ = tracker.process(fix)
+            XCTAssertFalse(engine.process(fix).events.contains(where: \.isPre))
+        }
+        XCTAssertTrue(tracker.isActive)
+        var events: [CameraAlertEvent] = []
+        for second in 33...150 {
+            let now = t0.addingTimeInterval(Double(second))
+            let sectionResult = tracker.tick(now: now)
+            let cameraResult = engine.tick(now: now)
+            if cameraResult?.events.contains(where: \.isPre) == true {
+                XCTAssertNotNil(sectionResult?.status)
+            }
+            events += cameraResult?.events ?? []
+        }
+        let announced = events.compactMap { event -> String? in
+            if case let .preAlert(cam, _) = event { return cam.id }
+            return nil
+        }
+        XCTAssertEqual(announced, ["first", "second"])
+        XCTAssertFalse(events.contains { $0.isNear || $0.isOverspeedStarted || $0.isBeep })
+    }
+
+    func testParkingOnlyTechnologyRemainsInMapIndexButNeverBecomesAlertTargetIncludingNoFix() {
+        var cam = camera(north: 250, type: .tech)
+        cam.enforcementItems = "違規停車、併排停車、紅黃線停車"
+        let engine = engine([cam])
+        XCTAssertTrue(engine.settings.isEnabled(cam))
+        XCTAssertEqual(engine.index.cameras(near: origin, radius: 500).count, 1)
+        let result = engine.process(VehicleFix(point: origin, speedMps: 20, course: 0, timestamp: t0))
+        XCTAssertNil(result.target)
+        XCTAssertTrue(result.events.isEmpty)
+        XCTAssertNil(engine.tick(now: t0.addingTimeInterval(5))?.target)
+        cam.enforcementItems = "違規停車、闖紅燈"
+        XCTAssertTrue(self.engine([cam]).process(
+            VehicleFix(point: origin, speedMps: 20, course: 0, timestamp: t0)).events.contains(where: \.isPre))
+    }
+
+    func testTechWithExplicitSpeedEnforcementKeepsBothStagesAndBeeps() {
+        var cam = camera(north: 1_000, limit: 50, type: .tech)
+        cam.enforcementItems = "超速、闖紅燈、未依標線行駛"
+        let track = straightTrack(from: origin, bearing: 0, speedKmh: 70, seconds: 80)
+        let events = runAlerts(engine([cam]), track)
+        XCTAssertEqual(events.filter { $0.event.isPre }.count, 1)
+        XCTAssertEqual(events.filter { $0.event.isNear }.count, 1)
+        XCTAssertEqual(events.filter { $0.event.isOverspeedStarted }.count, 1)
+        XCTAssertFalse(events.filter { $0.event.isBeep }.isEmpty)
+        cam.speedLimit = nil
+        let unknown = runAlerts(engine([cam]), track)
+        XCTAssertEqual(unknown.filter { $0.event.isNear }.count, 1)
+        XCTAssertFalse(unknown.contains { $0.event.isOverspeedStarted || $0.event.isBeep })
+    }
+
+    func testNewReminderSwitchesAreIndependentAndDoNotDisableSpeedTech() {
+        let mobile = camera("mobile", north: 250, type: .mobile)
+        let noise = camera("noise", north: 250, type: .noise)
+        var tech = camera("tech", north: 250, type: .tech)
+        tech.enforcementItems = "闖紅燈、未依標線行駛"
+        var speedTech = tech
+        speedTech.id = "speed-tech"
+        speedTech.enforcementItems = "超速、闖紅燈"
+        var settings = AlertSettings()
+        settings.mobileHotspotsEnabled = false
+        XCTAssertFalse(settings.isEnabled(mobile))
+        XCTAssertTrue(settings.isEnabled(noise))
+        XCTAssertTrue(settings.isEnabled(tech))
+        settings.noiseCamerasEnabled = false
+        settings.nonSpeedTechEnabled = false
+        for cam in [mobile, noise, tech] {
+            XCTAssertTrue(runAlerts(engine([cam], settings: settings),
+                straightTrack(from: origin, bearing: 0, speedKmh: 70, seconds: 30)).isEmpty)
+        }
+        XCTAssertTrue(settings.isEnabled(speedTech))
+        XCTAssertTrue(settings.isEnabled(camera(north: 250)))
+    }
+
+    func testDisablingTrackedHotspotAlsoStopsNoFixUpdates() {
+        let cam = camera(north: 500, type: .mobile)
+        let engine = engine([cam])
+        _ = engine.process(VehicleFix(point: origin, speedMps: 20, course: 0, timestamp: t0))
+        engine.settings.mobileHotspotsEnabled = false
+        let result = engine.tick(now: t0.addingTimeInterval(15))
+        XCTAssertNil(result?.target)
+        XCTAssertEqual(result?.events, [])
+    }
+
+    func testSingleStageReminderInTunnelDoesNotGainNearAlert() {
+        let cam = camera(north: 500, type: .noise)
+        let engine = engine([cam])
+        _ = engine.process(VehicleFix(point: origin, speedMps: 20, course: 0, timestamp: t0))
+        let events = (3...24).flatMap { engine.tick(now: t0.addingTimeInterval(Double($0)))?.events ?? [] }
+        XCTAssertEqual(events.filter(\.isPre).count, 1)
+        XCTAssertFalse(events.contains { $0.isNear || $0.isOverspeedStarted || $0.isBeep })
+    }
+
+    func testNearbyHotspotDoesNotDelayFixedCameraPreAlert() {
+        let fixed = camera("fixed", north: 290)
+        let mobile = camera("mobile", north: 230, type: .mobile)
+        let result = engine([mobile, fixed]).process(
+            VehicleFix(point: origin, speedMps: 20, course: 0, timestamp: t0))
+        XCTAssertEqual(result.target?.camera.id, "fixed")
+        XCTAssertTrue(result.events.contains { if case let .preAlert(cam, _) = $0 { return cam.id == "fixed" }; return false })
+    }
+
+    func testAddingSingleStagePriorityPreservesNearestChoiceBetweenSpeedCameras() {
+        let nearest = camera("nearest", north: 500, limit: 50)
+        let further = camera("further", north: 550, limit: 100)
+        let result = engine([further, nearest]).process(
+            VehicleFix(point: origin, speedMps: 20, course: 0, timestamp: t0))
+        XCTAssertEqual(result.target?.camera.id, "nearest")
+        XCTAssertTrue(result.events.isEmpty)
     }
 
     func testGeneralRoadAlertsOncePerStageAndPasses() {
@@ -27,6 +608,49 @@ final class CameraAlertEngineTests: XCTestCase {
         XCTAssertTrue(pres[0].time < nears[0].time)
         // 以速限內行駛，不應有超速事件
         XCTAssertFalse(events.contains { $0.event.isOverspeedStarted || $0.event.isBeep })
+    }
+
+    func testCorrected279KDoesNotAlertInTaipei() {
+        let camera = Camera(id: "13940-279", type: .fixed, lat: 23.373209, lon: 120.350715,
+                            heading: 180, speedLimit: 110, address: "國道一號南向279公里")
+        let track = straightTrack(from: GeoPoint(lat: 25.046651, lon: 121.536622),
+                                  bearing: 181.6, speedKmh: 60, seconds: 100)
+        XCTAssertTrue(runAlerts(engine([camera]), track).isEmpty)
+    }
+
+    func testCorrected279KAndRealYuanshanStillAlertSouthbound() {
+        let cameras = [
+            Camera(id: "279", type: .fixed, lat: 23.373209, lon: 120.350715,
+                   heading: 180, speedLimit: 110, address: "國道一號南向279公里"),
+            Camera(id: "22.7", type: .fixed, lat: 25.07305, lon: 121.536862,
+                   heading: 180, speedLimit: 100, address: "國道一號南向22.7公里"),
+        ]
+        for camera in cameras {
+            let before = GeoMath.destination(from: camera.point, bearing: 0, distance: 1_000)
+            let events = runAlerts(engine([camera]), straightTrack(from: before, bearing: 180, speedKmh: 100, seconds: 60))
+            XCTAssertEqual(events.filter { $0.event.isPre }.count, 1, camera.address)
+            XCTAssertEqual(events.filter { $0.event.isNear }.count, 1, camera.address)
+        }
+    }
+
+    func testOfficialSectionAssociationCoversZhongrenButNotParallelCamera() throws {
+        let start = GeoMath.destination(from: origin, bearing: 0, distance: 200)
+        let section = SpeedSection(id: "zhongren-tunnel-f", name: "中仁隧道", start: start,
+            end: GeoMath.destination(from: start, bearing: 0, distance: 4_831), lengthMeters: 4_831, speedLimit: 70)
+        let middle = GeoMath.destination(from: start, bearing: 0, distance: 2_000)
+        let curved = GeoMath.destination(from: middle, bearing: 90, distance: 640)
+        let linked = Camera(id: "zhongren", type: .section, lat: curved.lat, lon: curved.lon,
+                            speedLimit: 70, address: "蘇花改中仁隧道", sectionGroupID: "zhongren-tunnel")
+        let parallel = Camera(id: "parallel", type: .section, lat: curved.lat, lon: curved.lon,
+                              speedLimit: 70, address: "旁邊沒有查核雙端的道路")
+        let engine = engine([linked, parallel])
+        engine.sections = [section]
+        XCTAssertTrue(engine.isCoveredBySection(linked))
+        XCTAssertFalse(engine.isCoveredBySection(parallel))
+        XCTAssertEqual(try JSONDecoder().decode(Camera.self, from: JSONEncoder().encode(linked)).sectionGroupID,
+                       "zhongren-tunnel")
+        engine.sections = []
+        XCTAssertFalse(engine.isCoveredBySection(linked), "關聯的區間真的存在時才可取代固定提醒")
     }
 
     func testFastRoadUsesLongerThresholds() {
@@ -101,22 +725,23 @@ final class CameraAlertEngineTests: XCTestCase {
         XCTAssertEqual(events.filter { $0.event.isPre }.count, 1)
     }
 
-    func testOverspeedBeepsEveryThreeSecondsUntilPassed() {
+    func testOverspeedBeepsEveryFiveSecondsUntilPassed() {
         let cam = camera(north: 1_000, limit: 50)
         let events = runAlerts(engine([cam]), straightTrack(from: origin, bearing: 0, speedKmh: 70, seconds: 80))
         let started = events.filter { $0.event.isOverspeedStarted }
         let beeps = events.filter { $0.event.isBeep }
         XCTAssertEqual(started.count, 1)
-        // 從 300 m 到通過約 15.4 秒 → 3、6、9、12、15 秒各一聲
-        XCTAssertTrue((4...5).contains(beeps.count), "beeps=\(beeps.count)")
+        // 從 300 m 到通過約 15.4 秒；每秒取樣可能略過邊界最後一聲。
+        XCTAssertTrue((2...3).contains(beeps.count), "beeps=\(beeps.count)")
         var last = started[0].time
         for b in beeps {
-            XCTAssertEqual(b.time - last, 3, accuracy: 0.01)
+            XCTAssertEqual(b.time - last, 5, accuracy: 0.01)
             last = b.time
         }
         XCTAssertEqual(events.filter { $0.event.isOverspeedEnded }.count, 1)
         let ended = events.first { $0.event.isOverspeedEnded }!
         let passed = events.first { $0.event.isPassed }!
+        XCTAssertEqual(beeps.map(\.time), Array(stride(from: started[0].time + 5, to: ended.time, by: 5)))
         XCTAssertLessThanOrEqual(ended.time, passed.time)
     }
 

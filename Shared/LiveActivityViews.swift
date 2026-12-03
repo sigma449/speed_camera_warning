@@ -6,6 +6,24 @@ import WidgetKit
 
 typealias ActivityState = SpeedCamActivityState
 
+struct StaleActivityView: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("已停止更新")
+                .font(.system(size: 24, weight: .bold))
+                .minimumScaleFactor(0.7)
+                .lineLimit(1)
+            Text("請開啟 App")
+                .font(.system(size: 15, weight: .semibold))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .foregroundStyle(.white)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 enum ActivityFormat {
     static func distance(_ meters: Double?) -> String {
         guard let m = meters else { return "--" }
@@ -41,35 +59,52 @@ struct SpeedLimitSign: View {
     }
 }
 
+struct CameraIndicator: View {
+    let limit: Int?
+    let symbol: String
+    let size: CGFloat
+
+    var body: some View {
+        if let limit {
+            SpeedLimitSign(limit: limit, size: size)
+        } else {
+            Image(systemName: symbol)
+                .font(.system(size: size * 0.62, weight: .bold))
+                .foregroundStyle(.yellow)
+                .frame(width: size, height: size)
+        }
+    }
+}
+
 // MARK: - CarPlay／Apple Watch 用的 .small 版面（約 240×78 ～ 240×100 pt）
 
 /// 重點：字要大。只放「距離或倒數」與「速限」兩個大元素，其他資訊用小字。
 @available(iOS 16.1, *)
 struct SmallActivityView: View {
     let state: ActivityState
+    var isStale = false
     /// 動態島展開時，上面已經有速限標誌或圖示，這裡就不再顯示一次。
     var showsLeading = true
     /// 超速時自己加一層紅色。鎖定畫面整張卡片已經是紅底，再加會多出一塊方框。
     var tintsOverspeed = true
 
     var body: some View {
+        if isStale {
+            StaleActivityView()
+        } else {
+            liveContent
+        }
+    }
+
+    private var liveContent: some View {
         HStack(spacing: 10) {
             if showsLeading {
                 leading
             }
-            VStack(alignment: .leading, spacing: 0) {
-                primary
-                    .font(.system(size: 40, weight: .heavy, design: .rounded))
-                    .monospacedDigit()
-                    .minimumScaleFactor(0.55)
-                    .lineLimit(1)
-                // 放得下就顯示完整文字；最窄的尺寸（170 pt）改用短文字，字不用縮太小，也不會被截斷。
-                ViewThatFits(in: .horizontal) {
-                    secondaryLabel(secondary)
-                    secondaryLabel(secondaryCompact)
-                        .minimumScaleFactor(0.7)
-                }
-                .foregroundStyle(secondaryColor)
+            // 較高的尺寸（240×100）多放一行區間剩餘距離；放不下就併進第二行或省略。
+            ViewThatFits(in: .vertical) {
+                textColumn(thirdLine: remainingLine)
+                textColumn(thirdLine: nil)
             }
             // 不用 Spacer：HStack 的間距也會算在 Spacer 前面，文字會少 10 pt 的寬度。
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -81,10 +116,61 @@ struct SmallActivityView: View {
         .foregroundStyle(.white)
     }
 
+    private func textColumn(thirdLine: String?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            primary
+                .font(.system(size: 40, weight: .heavy, design: .rounded))
+                .monospacedDigit()
+                .minimumScaleFactor(0.55)
+                .lineLimit(1)
+            // 放得下就顯示完整文字；最窄的尺寸（170 pt）改用短文字，字不用縮太小，也不會被截斷。
+            ViewThatFits(in: .horizontal) {
+                // 兩行版：區間剩餘距離放得下就併進第二行
+                if thirdLine == nil, let full = sectionWithRemaining.first {
+                    secondaryLabel(full)
+                }
+                if thirdLine == nil, sectionWithRemaining.count > 1 {
+                    secondaryLabel(sectionWithRemaining[1])
+                }
+                secondaryLabel(secondary)
+                secondaryLabel(secondaryCompact)
+                    .minimumScaleFactor(0.7)
+                if state.mode == .camera && state.cameraDetail?.hasPrefix("取締：") == true
+                    && state.navHint == nil && !state.isOverspeed {
+                    secondaryLabel(state.cameraTypeName ?? "測速照相")
+                        .minimumScaleFactor(0.7)
+                }
+            }
+            .foregroundStyle(secondaryColor)
+            if let thirdLine {
+                secondaryLabel(thirdLine)
+                    .foregroundStyle(secondaryColor)
+            }
+        }
+    }
+
+    /// 區間到終點的剩餘距離（2026-11-22 使用者：CarPlay 區間資訊太少，補上手機橫幅有的「剩 X km」）。
+    private var remainingLine: String? {
+        guard state.mode == .section, let meters = state.sectionRemainingMeters else { return nil }
+        return "剩 \(ActivityFormat.distance(meters))"
+    }
+
+    /// 兩行版的第二行：建議時速／均速＋剩餘距離，由長到短。
+    private var sectionWithRemaining: [String] {
+        guard state.navHint == nil, let meters = state.sectionRemainingMeters else { return [] }
+        let left = "剩\(ActivityFormat.distance(meters))"
+        let avg = state.sectionAverageKmh
+        if state.sectionZero {
+            return avg.map { ["可依速限・均速 \($0)・\(left)", "可依速限・均\($0)・\(left)"] } ?? ["可依速限・\(left)"]
+        }
+        guard let kmh = state.sectionSuggestedKmh else { return avg.map { ["均速 \($0)・\(left)"] } ?? [] }
+        return avg.map { ["建議≤\(kmh)・均速 \($0)・\(left)", "建議≤\(kmh)・均\($0)・\(left)"] } ?? ["建議≤\(kmh)・\(left)"]
+    }
+
     @ViewBuilder private var leading: some View {
         switch state.mode {
         case .camera:
-            SpeedLimitSign(limit: state.speedLimit, size: 48)
+            CameraIndicator(limit: state.speedLimit, symbol: state.cameraSymbol ?? "camera.fill", size: 48)
         case .section:
             SpeedLimitSign(limit: state.sectionLimit, size: 48)
         case .navigation:
@@ -128,7 +214,9 @@ struct SmallActivityView: View {
         switch state.mode {
         case .camera:
             // 超速時只要知道超速，距離和速限都在旁邊
-            return state.isOverspeed ? "超速！" : (state.cameraTypeName ?? "測速照相")
+            if state.isOverspeed { return "超速！" }
+            let name = state.cameraTypeName ?? "測速照相"
+            return state.cameraDetail.map { "\(name)・\($0)" } ?? name
         case .section:
             let avg = state.sectionAverageKmh.map { "均速 \($0)" } ?? "區間測速"
             if state.sectionZero { return "可依速限行駛・\(avg)" }
@@ -152,7 +240,14 @@ struct SmallActivityView: View {
             return avg.map { "區間・\($0)" } ?? "區間倒數"
         case .navigation:
             return state.maneuverTextCompact ?? secondary
-        case .idle, .camera:
+        case .camera:
+            if state.isOverspeed { return "超速！" }
+            if let detail = state.cameraDetail, detail.hasPrefix("取締："),
+               let first = detail.split(separator: "、").first {
+                return String(first) + (detail.contains("、") ? "等" : "")
+            }
+            return state.cameraTypeName ?? "測速照相"
+        case .idle:
             return secondary
         }
     }
@@ -173,13 +268,14 @@ struct SmallActivityView: View {
 @available(iOS 16.1, *)
 struct LockScreenActivityView: View {
     let state: ActivityState
+    var isStale = false
 
     var body: some View {
         HStack(spacing: 14) {
-            SmallActivityView(state: state, tintsOverspeed: false)
+            SmallActivityView(state: state, isStale: isStale, tintsOverspeed: false)
                 .frame(height: 70)
             // 巡航時大字已經是車速，不再顯示一次
-            if state.mode != .idle {
+            if !isStale && state.mode != .idle {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text("\(state.currentSpeedKmh)")
                         .font(.system(size: 34, weight: .heavy, design: .rounded))
@@ -193,7 +289,7 @@ struct LockScreenActivityView: View {
             }
         }
         .padding(14)
-        .activityBackgroundTint(state.isOverspeed ? Color.red.opacity(0.8) : Color.black.opacity(0.75))
+        .activityBackgroundTint(!isStale && state.isOverspeed ? Color.red.opacity(0.8) : Color.black.opacity(0.75))
         .activitySystemActionForegroundColor(.white)
     }
 }
@@ -203,11 +299,22 @@ struct LockScreenActivityView: View {
 /// 展開時左上角：速限標誌或圖示（下方的 SmallActivityView 就不再顯示）。
 struct ExpandedLeadingView: View {
     let state: ActivityState
+    var isStale = false
 
     var body: some View {
+        if isStale {
+            Image(systemName: "pause.circle.fill")
+                .font(.system(size: 26, weight: .bold))
+                .accessibilityLabel("已停止更新")
+        } else {
+            liveContent
+        }
+    }
+
+    @ViewBuilder private var liveContent: some View {
         switch state.mode {
         case .camera:
-            SpeedLimitSign(limit: state.speedLimit, size: 40)
+            CameraIndicator(limit: state.speedLimit, symbol: state.cameraSymbol ?? "camera.fill", size: 40)
         case .section:
             SpeedLimitSign(limit: state.sectionLimit, size: 40)
         case .navigation:
@@ -223,9 +330,10 @@ struct ExpandedLeadingView: View {
 /// 展開時右上角：目前車速。巡航時下方的大字已經是車速，這裡不顯示。
 struct ExpandedTrailingView: View {
     let state: ActivityState
+    var isStale = false
 
     var body: some View {
-        if state.mode != .idle {
+        if !isStale && state.mode != .idle {
             VStack(alignment: .trailing, spacing: 0) {
                 Text("\(state.currentSpeedKmh)")
                     .font(.system(size: 30, weight: .heavy, design: .rounded))
@@ -238,7 +346,17 @@ struct ExpandedTrailingView: View {
 
 struct CompactLeadingView: View {
     let state: ActivityState
+    var isStale = false
     var body: some View {
+        if isStale {
+            Image(systemName: "pause.circle.fill")
+                .accessibilityLabel("已停止更新")
+        } else {
+            liveContent
+        }
+    }
+
+    @ViewBuilder private var liveContent: some View {
         switch state.mode {
         case .camera:
             Image(systemName: state.cameraSymbol ?? "camera.fill")
@@ -256,25 +374,34 @@ struct CompactLeadingView: View {
 @available(iOS 16.1, *)
 struct CompactTrailingView: View {
     let state: ActivityState
+    var isStale = false
     var body: some View {
         Group {
-            switch state.mode {
-            case .camera:
-                Text(ActivityFormat.distance(state.distanceMeters))
-            case .section:
-                if state.sectionZero {
-                    Text("OK")
-                } else {
-                    Text(timerInterval: ActivityFormat.countdownRange(until: state.sectionEarliestExit), countsDown: true)
-                        .frame(maxWidth: 44)
-                }
-            case .navigation:
-                Text(ActivityFormat.distance(state.maneuverDistance))
-            case .idle:
-                Text("\(state.currentSpeedKmh)")
+            if isStale {
+                Text("已停止")
+            } else {
+                liveContent
             }
         }
         .font(.system(.body, design: .rounded).weight(.bold))
         .monospacedDigit()
+    }
+
+    @ViewBuilder private var liveContent: some View {
+        switch state.mode {
+        case .camera:
+            Text(ActivityFormat.distance(state.distanceMeters))
+        case .section:
+            if state.sectionZero {
+                Text("OK")
+            } else {
+                Text(timerInterval: ActivityFormat.countdownRange(until: state.sectionEarliestExit), countsDown: true)
+                    .frame(maxWidth: 44)
+            }
+        case .navigation:
+            Text(ActivityFormat.distance(state.maneuverDistance))
+        case .idle:
+            Text("\(state.currentSpeedKmh)")
+        }
     }
 }

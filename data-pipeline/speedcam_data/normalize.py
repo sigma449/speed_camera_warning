@@ -85,6 +85,10 @@ def parse_coordinates(lat_raw: Optional[str], lon_raw: Optional[str]) -> Optiona
 COMPASS = {"北": 0, "東北": 45, "東": 90, "東南": 135, "南": 180, "西南": 225, "西": 270, "西北": 315}
 _C = "(東北|東南|西北|西南|東|西|南|北)"
 _BOTH_WORDS = ("雙向", "往返", "雙方向", "兩向", "全向")
+# 「南北向」「東西向」「北南向」「西東向」說的是道路軸向，不是單一行向：
+# 高雄固定桿表的單向寫法是「北向南」「西向東」，同一張表另有這種軸向寫法，
+# 舊版把「東西向」拆成「西向」而只提醒往西的車，往東的車會漏報。
+_AXIS_PAIR = re.compile("南北|北南|東西|西東")
 
 
 def parse_direction(text: Optional[str]) -> Optional[float]:
@@ -95,6 +99,9 @@ def parse_direction(text: Optional[str]) -> Optional[float]:
     if not text:
         return None
     s = re.sub(r"\s+", "", str(text))
+    if re.fullmatch(r"\d{1,3}(?:\.\d+)?°", s):
+        heading = float(s[:-1])
+        return heading if 0 <= heading < 360 else None
     s = s.replace("方向", "").replace("車道", "").replace("行駛", "行")
     if any(w in s for w in _BOTH_WORDS):
         return None
@@ -105,6 +112,8 @@ def parse_direction(text: Optional[str]) -> Optional[float]:
         return None
     if pairs:
         return float(COMPASS[pairs[0][1]])
+    if _AXIS_PAIR.search(s):                         # 南北向、東西向：雙向，軸向交給 parse_axis
+        return None
 
     m = re.search("(?:往|向|朝)" + _C, s)          # 往北、向南
     if m:
@@ -145,6 +154,11 @@ def parse_limit(text: Optional[str]) -> Optional[int]:
     return min(nums) if nums else None
 
 
+# 取締項目裡的轉彎違規縮寫（高雄固定桿表寫「違左」）。只看取締項目欄，
+# 地址常寫「某路左轉某路口」，不能因此把測速照相改成科技執法。
+_TURN_ITEMS = re.compile("違[左右]|違規[左右]轉|禁止[左右]轉|違規迴轉")
+
+
 def detect_type(kind: Optional[str], address: Optional[str], direction: Optional[str] = None) -> str:
     # 方向欄位有時也會註明「(區間測速)」「(超速闖紅燈)」，一併納入判斷。
     text = f"{kind or ''} {address or ''} {direction or ''}"
@@ -154,7 +168,8 @@ def detect_type(kind: Optional[str], address: Optional[str], direction: Optional
         return "redLightSpeed"
     if "闖紅燈" in text:
         return "redLight"
-    if any(w in text for w in ("科技執法", "不停讓", "違規轉彎", "違規停車", "未依標誌")):
+    if any(w in text for w in ("科技執法", "不停讓", "違規轉彎", "違規停車", "未依標誌")) \
+            or _TURN_ITEMS.search(kind or ""):
         return "tech"
     if "流動" in text:
         return "mobile"
@@ -223,6 +238,21 @@ class Camera:
     axis: Optional[float] = None
     # 高架（elevated）或平面（surface）；只在兩者可能混淆的地方標示
     level: Optional[str] = None
+    sectionGroupID: Optional[str] = None
+    enforcementItems: Optional[str] = None
+    conditions: Optional[str] = None
+    source: Optional[str] = None
+    sourceID: Optional[str] = None
+    sourceURL: Optional[str] = None
+    positionMethod: Optional[str] = None
+
+    @property
+    def enforces_speed(self) -> bool:
+        if self.type in ("mobile", "noise"):
+            return False
+        if self.enforcementItems is not None:
+            return any(word in self.enforcementItems for word in ("超速", "測速"))
+        return self.type in ("fixed", "redLightSpeed", "section")
 
     def to_json(self) -> dict:
         d = {
@@ -244,6 +274,11 @@ class Camera:
             d["district"] = self.district
         if self.level:
             d["level"] = self.level
+        if self.sectionGroupID:
+            d["sectionGroupID"] = self.sectionGroupID
+        for key in ("enforcementItems", "conditions", "source", "sourceID", "sourceURL", "positionMethod"):
+            if getattr(self, key) is not None:
+                d[key] = getattr(self, key)
         return d
 
 
@@ -283,9 +318,9 @@ class NormalizeReport:
                 f"高架 {self.elevated}、平面 {self.surface}；類型：{types}")
 
 
-def dedupe_key(lat: float, lon: float, heading: Optional[float]) -> tuple:
+def dedupe_key(lat: float, lon: float, heading: Optional[float], axis: Optional[float] = None) -> tuple:
     """約 11 m 內、同方向視為同一支照相機。"""
-    return (round(lat, 4), round(lon, 4), heading)
+    return (round(lat, 4), round(lon, 4), heading, axis)
 
 
 def make_id(lat: float, lon: float, heading: Optional[float]) -> str:
@@ -313,6 +348,7 @@ def heading_from_address(address: str) -> Optional[float]:
 def normalize_rows(rows: Iterable[dict], report: Optional[NormalizeReport] = None) -> list[Camera]:
     report = report or NormalizeReport()
     merged: dict[tuple, Camera] = {}
+    used_ids: set[str] = set()
     for row in rows:
         report.total_rows += 1
         coords = parse_coordinates(pick(row, "lat"), pick(row, "lon"))
@@ -322,7 +358,10 @@ def normalize_rows(rows: Iterable[dict], report: Optional[NormalizeReport] = Non
         lat, lon = coords
         address = pick(row, "address") or ""
         direction_text = pick(row, "direction")
-        heading = heading_from_address(address)
+        # App 的明確選擇不能被 POI 名稱裡的「區間／闖紅燈」或過港地址特例改寫。
+        app_added = str(row.get("來源") or "").startswith("使用者於 App 自行新增（")
+        explicit_type = {"測速照相": "fixed", "闖紅燈照相": "redLight"}.get(pick(row, "kind")) if app_added else None
+        heading = None if app_added else heading_from_address(address)
         if heading is None:
             heading = parse_direction(direction_text)
         axis = parse_axis(direction_text) if heading is None else None
@@ -334,7 +373,7 @@ def normalize_rows(rows: Iterable[dict], report: Optional[NormalizeReport] = Non
             report.unknown_direction_texts[raw] = report.unknown_direction_texts.get(raw, 0) + 1
         cam = Camera(
             id=make_id(lat, lon, heading),
-            type=detect_type(pick(row, "kind"), address, direction_text),
+            type=explicit_type or detect_type(pick(row, "kind"), address, direction_text),
             lat=lat,
             lon=lon,
             heading=heading,
@@ -348,7 +387,7 @@ def normalize_rows(rows: Iterable[dict], report: Optional[NormalizeReport] = Non
         if cam.type == "section":
             report.section_cameras.append(
                 f"{cam.city or ''}{cam.district or ''} {cam.address}｜{lat:.5f},{lon:.5f}｜方向 {pick(row, 'direction')!r}｜速限 {cam.speedLimit}")
-        key = dedupe_key(lat, lon, heading)
+        key = dedupe_key(lat, lon, heading, axis)
         if key in merged:
             report.duplicates_merged += 1
             old = merged[key]
@@ -360,6 +399,11 @@ def normalize_rows(rows: Iterable[dict], report: Optional[NormalizeReport] = Non
                 old.address = cam.address
             old.level = old.level or cam.level
             continue
+        if cam.id in used_ids:
+            # 原本被吞掉的不同軸向才用新 ID；第一筆與其他既有設備不改號。
+            raw = f"{cam.id},axis={axis if axis is not None else '-'}"
+            cam.id = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+        used_ids.add(cam.id)
         merged[key] = cam
 
     cameras = sorted(merged.values(), key=lambda c: c.id)

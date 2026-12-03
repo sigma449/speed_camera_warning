@@ -23,11 +23,14 @@ struct LegacyMapView: UIViewRepresentable {
     let highlightedCameraID: String?
     @Binding var selectedCameraID: String?
     let routeLine: RouteLine?
+    let appearance: MapAppearance
+    let canSelectPlace: Bool
     let pin: Pin?
     let sections: [SpeedSection]
     /// 展示模式沒有真實定位，用一台車的圖示代表目前位置。
     let demoPosition: CLLocationCoordinate2D?
     let request: LegacyMapRequest?
+    let onSelectPlace: (CLLocationCoordinate2D, String?) -> Void
     let onRegionChange: (MKCoordinateRegion) -> Void
     let onUserInteraction: () -> Void
 
@@ -42,7 +45,14 @@ struct LegacyMapView: UIViewRepresentable {
         map.showsCompass = true
         map.showsScale = true
         map.showsTraffic = true
-        map.pointOfInterestFilter = .excludingAll
+        map.pointOfInterestFilter = .includingAll
+        if #available(iOS 16, *), appearance.emphasis == .muted {
+            let configuration = MKStandardMapConfiguration()
+            configuration.emphasisStyle = .muted
+            configuration.pointOfInterestFilter = .includingAll
+            configuration.showsTraffic = true
+            map.preferredConfiguration = configuration
+        }
         // 目前位置的圓點跟著 tintColor，不設定的話會變成 App 的強調色（黃色），和照相點的黃色混淆
         map.tintColor = .systemBlue
         context.coordinator.attachGestures(to: map)
@@ -63,7 +73,9 @@ struct LegacyMapView: UIViewRepresentable {
         private var cameraAnnotations: [String: CameraAnnotation] = [:]
         private var highlightedID: String?
         private var routeOverlay: MKPolyline?
+        private var routeCasingOverlay: MKPolyline?
         private var routeIsPreview = false
+        private var routeStyle: RouteLineStyle = .current
         private var sectionOverlays: [String: (path: [GeoPoint], polyline: MKPolyline)] = [:]
         private var pinAnnotation: PinAnnotation?
         private var demoAnnotation: DemoVehicleAnnotation?
@@ -84,6 +96,24 @@ struct LegacyMapView: UIViewRepresentable {
                 recognizer.cancelsTouchesInView = false
                 map.addGestureRecognizer(recognizer)
             }
+            let longPress = UILongPressGestureRecognizer(target: self, action: #selector(selectPlace(_:)))
+            longPress.minimumPressDuration = 0.6
+            longPress.allowableMovement = 12
+            longPress.delegate = self
+            longPress.cancelsTouchesInView = false
+            map.addGestureRecognizer(longPress)
+        }
+
+        @objc private func selectPlace(_ recognizer: UILongPressGestureRecognizer) {
+            guard recognizer.state == .began, parent.canSelectPlace, let map = recognizer.view as? MKMapView else { return }
+            let location = recognizer.location(in: map)
+            for annotation in cameraAnnotations.values {
+                if let view = map.view(for: annotation), view.convert(view.bounds, to: map).insetBy(dx: -8, dy: -8).contains(location) {
+                    parent.selectedCameraID = annotation.camera.id
+                    return
+                }
+            }
+            parent.onSelectPlace(map.convert(location, toCoordinateFrom: map), nil)
         }
 
         @objc private func userGesture(_ recognizer: UIGestureRecognizer) {
@@ -100,6 +130,9 @@ struct LegacyMapView: UIViewRepresentable {
         // MARK: 同步內容
 
         func sync(_ map: MKMapView) {
+            if #available(iOS 16, *) {
+                map.selectableMapFeatures = parent.canSelectPlace ? [.pointsOfInterest] : []
+            }
             syncCameras(map)
             syncRoute(map)
             syncSections(map)
@@ -113,7 +146,8 @@ struct LegacyMapView: UIViewRepresentable {
             for camera in parent.cameras { wanted[camera.id] = camera }
 
             var removed: [MKAnnotation] = []
-            for (id, annotation) in cameraAnnotations where wanted[id] == nil {
+            // 同一個 id 但內容變了（自行修改方向、類型）也要換新標記，箭頭和顏色才會更新
+            for (id, annotation) in cameraAnnotations where wanted[id] != annotation.camera {
                 removed.append(annotation)
                 cameraAnnotations[id] = nil
             }
@@ -141,11 +175,23 @@ struct LegacyMapView: UIViewRepresentable {
 
         private func syncRoute(_ map: MKMapView) {
             let line = parent.routeLine
-            routeIsPreview = line?.isPreview ?? false
-            guard line?.polyline !== routeOverlay else { return }
+            let isPreview = line?.isPreview ?? false
+            let style = parent.appearance.routeLineStyle
+            guard line?.polyline !== routeOverlay || isPreview != routeIsPreview || style != routeStyle else { return }
+            routeIsPreview = isPreview
+            routeStyle = style
             if let old = routeOverlay { map.removeOverlay(old) }
+            if let old = routeCasingOverlay { map.removeOverlay(old) }
             routeOverlay = line?.polyline
-            if let new = routeOverlay { map.addOverlay(new, level: .aboveRoads) }
+            routeCasingOverlay = nil
+            if let new = routeOverlay {
+                if style.casingColor != nil {
+                    let casing = MKPolyline(points: new.points(), count: new.pointCount)
+                    routeCasingOverlay = casing
+                    map.addOverlay(casing, level: .aboveRoads)
+                }
+                map.addOverlay(new, level: .aboveRoads)
+            }
         }
 
         private func syncSections(_ map: MKMapView) {
@@ -231,10 +277,22 @@ struct LegacyMapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, didSelect view: MKAnnotationView) {
-            guard let annotation = view.annotation as? CameraAnnotation else { return }
-            // 馬上取消選取，再點同一個照相點才會有反應
-            mapView.deselectAnnotation(annotation, animated: false)
-            parent.selectedCameraID = annotation.camera.id
+            if let annotation = view.annotation as? CameraAnnotation {
+                mapView.deselectAnnotation(annotation, animated: false)
+                parent.selectedCameraID = annotation.camera.id
+            }
+        }
+
+        @available(iOS 16, *)
+        func mapView(_ mapView: MKMapView, didSelect annotation: MKAnnotation) {
+            if let camera = annotation as? CameraAnnotation {
+                mapView.deselectAnnotation(camera, animated: false)
+                parent.selectedCameraID = camera.camera.id
+            } else if let feature = annotation as? MKMapFeatureAnnotation {
+                mapView.deselectAnnotation(feature, animated: false)
+                guard parent.canSelectPlace else { return }
+                parent.onSelectPlace(feature.coordinate, feature.title ?? nil)
+            }
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
@@ -280,9 +338,12 @@ struct LegacyMapView: UIViewRepresentable {
             let renderer = MKPolylineRenderer(polyline: polyline)
             renderer.lineCap = .round
             renderer.lineJoin = .round
-            if polyline === routeOverlay {
+            if polyline === routeCasingOverlay {
+                renderer.strokeColor = routeStyle.casingColor
+                renderer.lineWidth = RouteLineStyle.lineWidth(isPreview: routeIsPreview) + 6
+            } else if polyline === routeOverlay {
                 renderer.strokeColor = routeIsPreview ? UIColor.systemBlue.withAlphaComponent(0.85) : .systemBlue
-                renderer.lineWidth = routeIsPreview ? 8 : 7
+                renderer.lineWidth = RouteLineStyle.lineWidth(isPreview: routeIsPreview)
             } else {
                 renderer.strokeColor = UIColor.systemOrange.withAlphaComponent(0.75)
                 renderer.lineWidth = 6
@@ -343,7 +404,7 @@ private enum CameraMarkerImage {
         let fill = UIColor(CameraMarker.color(for: camera.type))
         let symbolConfiguration = UIImage.SymbolConfiguration(pointSize: highlighted ? 18 : 13, weight: .bold)
         let symbol = UIImage(systemName: camera.symbolName, withConfiguration: symbolConfiguration)?
-            .withTintColor(.white, renderingMode: .alwaysOriginal)
+            .withTintColor(UIColor(CameraMarker.symbolColor(for: camera.type)), renderingMode: .alwaysOriginal)
         let arrow = UIImage(systemName: "arrowtriangle.up.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 9))?
             .withTintColor(.white, renderingMode: .alwaysOriginal)
 

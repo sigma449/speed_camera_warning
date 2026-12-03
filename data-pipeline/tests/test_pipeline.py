@@ -2,6 +2,7 @@ import datetime as dt
 import json
 import os
 import sys
+import urllib.parse
 
 import pytest
 
@@ -40,6 +41,10 @@ def fixture(name):
     ("北", 0),
     ("雙向", None), ("往返", None), ("東向西、西向東", None),
     ("", None), (None, None), ("往市區", None),
+    # 道路軸向（雙向）不能拆成單一行向：舊版「東西向」→270、「南北向」→0，反方向漏報
+    ("南北向", None), ("東西向", None), ("北南向", None), ("西東向", None), ("往南北", None),
+    # 斜向的單一行向不受影響
+    ("西北向東南", 135), ("往西北", 315), ("東南向", 135),
 ])
 def test_parse_direction(text, expected):
     assert parse_direction(text) == expected
@@ -48,6 +53,7 @@ def test_parse_direction(text, expected):
 @pytest.mark.parametrize("text,expected", [
     ("南北雙向", 0), ("南北雙向(區間測速)", 0), ("南北", 0), ("北南雙向", 0),
     ("東西雙向", 90), ("東西雙向（區間測速）", 90),
+    ("南北向", 0), ("北南向", 0), ("東西向", 90), ("西東向", 90),
     ("雙向", None), ("往大溪方向", None), ("", None), (None, None),
 ])
 def test_parse_axis(text, expected):
@@ -100,12 +106,26 @@ def test_coordinates_swap_and_reject():
     ("科技執法(不停讓行人)", "", "tech"),
     ("", "國道5號雪山隧道區間測速", "section"),
     (None, "信義路", "fixed"),
+    # 高雄固定桿表的「違左」是違規左轉，不是測速照相
+    ("違左", "高雄市三民區建國路", "tech"), ("超速、違左", "", "tech"), ("違規右轉", "", "tech"),
+    # 地址寫「左轉」不能把測速照相改成科技執法
+    ("超速", "建國路左轉民族路口", "fixed"), (None, "往左轉道", "fixed"),
 ])
 def test_detect_type(kind, address, expected):
     assert detect_type(kind, address) == expected
 
 
 # ---------------------------------------------------------------- 整體流程
+def test_axis_text_rows_alert_both_directions_and_keep_one_way_text_directional():
+    def camera(direct):
+        row = {"Address": "中山路", "Latitude": "22.63", "Longitude": "120.30", "direct": direct, "limit": "50"}
+        return normalize_rows([row])[0]
+
+    assert (camera("東西向").heading, camera("東西向").axis) == (None, 90)
+    assert (camera("南北向").heading, camera("南北向").axis) == (None, 0)
+    assert (camera("東向西").heading, camera("東向西").axis) == (270, None)
+
+
 def test_national_csv_normalization():
     rows = sources.read_local_rows([fixture("national_sample.csv")])
     cams = normalize_rows(rows)
@@ -155,6 +175,40 @@ def test_ids_are_stable_and_unique():
     b = [c.id for c in normalize_rows(list(reversed(rows)))]
     assert len(set(a)) == len(a)
     assert sorted(a) == sorted(b)
+
+
+@pytest.mark.parametrize("directions", [
+    ["南北雙向", "東西雙向", "南北雙向"],
+    ["東西雙向", "南北雙向", "東西雙向"],
+    ["雙向", "南北雙向", "東西雙向"],
+])
+def test_axis_collisions_keep_each_direction_and_preserve_first_legacy_id(directions):
+    rows = [{"Address": "中山路口", "Latitude": "25.03", "Longitude": "121.565",
+             "direct": direction, "limit": "50"} for direction in directions]
+    legacy_id = normalize_rows(rows[:1])[0].id
+    expected_axes = {parse_axis(direction) for direction in directions}
+    cameras = normalize_rows(rows)
+    assert {camera.axis for camera in cameras} == expected_axes
+    assert len({camera.id for camera in cameras}) == len(expected_axes)
+    assert next(camera.id for camera in cameras if camera.axis == parse_axis(directions[0])) == legacy_id
+    for axis in expected_axes:
+        original = next(row for row in rows if parse_axis(row["direct"]) == axis)
+        assert normalize_rows([original])[0].id == legacy_id, "無碰撞單筆仍沿用舊 ID"
+    renamed_rows = [dict(row, Address="改名路口") for row in rows]
+    assert [(camera.id, camera.axis) for camera in normalize_rows(renamed_rows)] == [
+        (camera.id, camera.axis) for camera in cameras]
+
+
+def test_adding_axis_collision_does_not_change_other_existing_ids():
+    rows = sources.read_local_rows([fixture("national_sample.csv")])
+    baseline = normalize_rows(rows)
+    collision = next(camera for camera in baseline if camera.axis == 0)
+    new = {"Address": "不同軸向的設備", "Latitude": str(collision.lat), "Longitude": str(collision.lon),
+           "direct": "東西雙向", "limit": "50"}
+    cameras = normalize_rows(rows + [new])
+    assert len(cameras) == len(baseline) + 1
+    assert {camera.id for camera in baseline} <= {camera.id for camera in cameras}
+    assert next(camera for camera in cameras if camera.id == collision.id).axis == 0
 
 
 def test_output_schema_matches_swift_model(tmp_path):
@@ -258,6 +312,39 @@ def test_bundled_manual_files_are_valid():
     assert north["speedLimit"] == 50 and north["lengthMeters"] == 900
 
 
+def test_yinhe_manual_camera_has_user_limit_and_does_not_merge_with_348():
+    rows = sources.read_local_rows([os.path.join(HERE, "..", "manual", "cameras_extra.csv")])
+    reported = next(row for row in rows if row["座標緯度"] == "24.9555732")
+    old = {"設置地點": "北宜路2段348號對面（往新店）", "座標緯度": "24.953762",
+           "座標經度": "121.562910", "拍攝方向": "往西", "速限": "50", "取締項目": "測速照相"}
+    report = NormalizeReport()
+    cameras = normalize_rows([reported, old], report)
+    assert len(cameras) == 2 and report.duplicates_merged == 0
+    new = next(camera for camera in cameras if camera.address == reported["設置地點"])
+    assert new.heading == pytest.approx(240.6)
+    assert new.speedLimit == 40 and new.type == "fixed"  # 2026-11-12 使用者確認速限 40
+    assert new.id != next(camera.id for camera in cameras if camera.address == old["設置地點"])
+
+
+@pytest.mark.parametrize("lat,heading,limit", [("25.1077335", 148.7, 40), ("25.0973876", 275.2, 50)])
+def test_user_reported_shilin_cameras_are_fixed_speed_with_user_limits(lat, heading, limit):
+    # 2026-11-16 使用者以街景確認的國安局前（下山）與至善路一段（往仰德大道），官方清冊未收
+    rows = sources.read_local_rows([os.path.join(HERE, "..", "manual", "cameras_extra.csv")])
+    row = next(row for row in rows if row["座標緯度"] == lat)
+    report = NormalizeReport()
+    cameras = normalize_rows([row], report)
+    assert len(cameras) == 1
+    camera = cameras[0]
+    assert camera.type == "fixed" and camera.speedLimit == limit
+    assert camera.heading == pytest.approx(heading)
+    assert camera.city == "臺北市" and camera.district == "士林區"
+
+
+@pytest.mark.parametrize("text,expected", [("240.6°", 240.6), ("0°", 0), ("360°", None), ("-1°", None)])
+def test_explicit_manual_direction_degrees(text, expected):
+    assert parse_direction(text) == expected
+
+
 def test_official_lengths_override_mileage_by_direction():
     from speedcam_data.sections import apply_official_lengths
     index = mileposts.build_index(_milepost_rows() + _milepost_rows(0, 30, road="台64"), log=lambda *_: None)
@@ -296,11 +383,33 @@ def test_ssl_context_keeps_verification_but_not_strict_mode():
         assert not (ctx.verify_flags & strict)
 
 
+def test_download_urls_with_chinese_names_are_percent_encoded_before_request():
+    import http.client
+    from speedcam_data import additional_sources
+
+    raw = ("https://www.tgos.tw/tgos/VirtualDir/Product/c2dd3a68-cafc-48fc-8a4a-7215ddc24cd3/"
+           "1150720-國道公路固定式測速照相地點.zip")
+    encoded = sources.ascii_url(raw)
+    assert encoded.isascii() and encoded.endswith(
+        "1150720-%E5%9C%8B%E9%81%93%E5%85%AC%E8%B7%AF%E5%9B%BA%E5%AE%9A%E5%BC%8F%E6%B8%AC%E9%80%9F%E7%85%A7%E7%9B%B8%E5%9C%B0%E9%BB%9E.zip")
+    # 舊版直接送出中文網址，http.client 在連線前就會丟 UnicodeEncodeError，只能退回舊快照
+    with pytest.raises(UnicodeEncodeError):
+        http.client.HTTPSConnection("www.tgos.tw").putrequest("GET", "/x/國道.zip")
+    path = urllib.parse.urlsplit(sources.ascii_url("https://www.tgos.tw/x/國道.zip")).path
+    http.client.HTTPSConnection("www.tgos.tw").putrequest("GET", path)
+    assert sources.ascii_url("https://example.gov.tw/search?q=測速 照相&page=2") == \
+        "https://example.gov.tw/search?q=%E6%B8%AC%E9%80%9F%20%E7%85%A7%E7%9B%B8&page=2"
+    # 已編碼或純 ASCII 的網址原樣保留（不重複編碼 %2b、%3d）
+    for url in [additional_sources.TP_NOISE_URL, additional_sources.DOULIU_URL, additional_sources.NTPC_MOBILE_URL,
+                sources.NTPC_SECTION_URL, *sources.FALLBACK_URLS,
+                *(source.url for source in additional_sources.OFFICIAL_SOURCES)]:
+        assert sources.ascii_url(url) == url
+        assert sources.ascii_url(sources.ascii_url(raw)) == encoded
+
+
 # ---------------------------------------------------------------- 里程牌與區間
 from speedcam_data import mileposts  # noqa: E402
 from speedcam_data.sections import load_sections, needs_mileposts  # noqa: E402
-
-MILEPOST_HEADER = "公路編號,起點樁號,牌面內容,TWD97X,TWD97Y,WGS84X,WGS84Y"
 
 
 def _milepost_rows(start_km=0.0, end_km=80.0, step=0.1, road="台9"):
@@ -672,6 +781,50 @@ def test_one_way_order_is_corrected_by_stated_direction():
     index = _line_index(road="台64", km_to=30)
     secs = section_text.to_sections(segs, index.resolve, log=lambda *_: None)
     assert secs[0]["start"]["lon"] < secs[0]["end"]["lon"]
+
+
+@pytest.mark.parametrize("directions", [["東向", "西向"], ["西向", "東向"]])
+def test_opposite_one_way_sections_survive_extraction_with_only_collision_getting_new_id(directions):
+    index = _line_index(km_to=5)
+    rows = [{"Address": "台9線1K至2K（區間測速）", "direct": direction, "limit": "60"}
+            for direction in directions]
+    original = section_text.to_sections(section_text.extract_from_rows(rows[:1]),
+                                        index.resolve, log=lambda *_: None)[0]
+    parsed = section_text.extract_from_rows(rows + rows[:1])
+    assert len(parsed) == 2
+    sections = section_text.to_sections(parsed, index.resolve, log=lambda *_: None)
+    assert {(section["startKm"], section["endKm"]) for section in sections} == {(1, 2), (2, 1)}
+    assert len({section["id"] for section in sections}) == 2
+    assert sections[0] == original
+    added = sections[1]
+    assert added["id"] in {original["id"] + "-f", original["id"] + "-r"}
+    assert added["id"].removesuffix("-f").removesuffix("-r") == original["id"]
+    assert section_text.to_sections(section_text.extract_from_rows(rows[1:]),
+                                    index.resolve, log=lambda *_: None)[0]["id"] == original["id"]
+
+
+def test_direction_corrected_duplicate_sections_are_merged_after_resolving():
+    index = _line_index(km_to=5)
+    segments = [section_text.TextSegment("台9", 1, 2, False, 60, "東向", travel_bearing=90),
+                section_text.TextSegment("台9", 1, 2, False, 60, "東北向", travel_bearing=45),
+                section_text.TextSegment("台9", 1, 2, False, 60, "西向", travel_bearing=270)]
+    sections = section_text.to_sections(segments, index.resolve, log=lambda *_: None)
+    assert [(section["startKm"], section["endKm"]) for section in sections] == [(1, 2), (2, 1)]
+    assert [section["id"] for section in sections] == ["auto-台9-1-2", "auto-台9-1-2-r"]
+
+
+def test_recovered_single_direction_does_not_take_existing_bidirectional_ids():
+    index = _line_index(km_to=5)
+    single = section_text.TextSegment("台9", 1, 2, False, 60, "東向", travel_bearing=90)
+    opposite = section_text.TextSegment("台9", 1, 2, False, 60, "西向", travel_bearing=270)
+    both = section_text.TextSegment("台9", 1, 2, True, 60, "雙向")
+    for existing in [[single, both], [both, single]]:
+        baseline = section_text.to_sections(existing, index.resolve, log=lambda *_: None)
+        sections = section_text.to_sections([both, single, opposite] if existing[0] is both else
+                                            [single, opposite, both], index.resolve, log=lambda *_: None)
+        assert len({section["id"] for section in sections}) == len(sections)
+        assert {section["id"]: section for section in sections} == {section["id"]: section for section in baseline}
+        assert {(section["startKm"], section["endKm"]) for section in sections} == {(1, 2), (2, 1)}
 
 
 def test_sibling_segments_of_one_entry_use_relaxed_distance():

@@ -8,9 +8,11 @@ public struct RoadLineData: Decodable, Sendable {
     public var freeways: [[GeoPoint]]
     /// Apple 不算 highway、但不是平面道路的高架和快速道路（白牌不走）。
     public var whitePlateRestricted: [[GeoPoint]]
+    /// 有名稱的主線；國道另帶編號，供指示校正與資料稽核使用。
+    public var namedRoads: [NamedRoadLine]
 
     private enum CodingKeys: String, CodingKey {
-        case generatedAt, attribution, freeways, whitePlateRestricted
+        case generatedAt, attribution, freeways, whitePlateRestricted, namedRoads
     }
 
     public init(from decoder: Decoder) throws {
@@ -19,16 +21,38 @@ public struct RoadLineData: Decodable, Sendable {
         attribution = try c.decode(String.self, forKey: .attribution)
         freeways = Self.lines(try c.decode([[[Double]]].self, forKey: .freeways))
         whitePlateRestricted = Self.lines(try c.decode([[[Double]]].self, forKey: .whitePlateRestricted))
+        namedRoads = try c.decodeIfPresent([NamedRoadLine].self, forKey: .namedRoads) ?? []
     }
 
     public static func decode(from data: Data) throws -> RoadLineData {
         try JSONDecoder().decode(RoadLineData.self, from: data)
     }
 
-    private static func lines(_ raw: [[[Double]]]) -> [[GeoPoint]] {
+    fileprivate static func lines(_ raw: [[[Double]]]) -> [[GeoPoint]] {
         raw.map { line in
             line.compactMap { $0.count >= 2 ? GeoPoint(lat: $0[0], lon: $0[1]) : nil }
         }
+    }
+}
+
+public struct NamedRoadLine: Decodable, Sendable {
+    public var name: String
+    public var freewayRef: String?
+    public var lines: [[GeoPoint]]
+
+    public init(name: String, freewayRef: String? = nil, lines: [[GeoPoint]]) {
+        self.name = name
+        self.freewayRef = freewayRef
+        self.lines = lines
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, freewayRef, lines }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        freewayRef = try c.decodeIfPresent(String.self, forKey: .freewayRef)
+        lines = RoadLineData.lines(try c.decode([[[Double]]].self, forKey: .lines))
     }
 }
 
@@ -130,12 +154,33 @@ public struct RoadMatcher: Sendable {
 
         var result = RoadOverlap()
         var run = 0.0, gap = 0.0
-        var offsets: [Double] = []
+        var offsets: [(distance: Double, start: Double, end: Double)] = []
 
         func finishRun() {
             result.longestRun = max(result.longestRun, run)
-            if run > result.longestCloseRun, Self.median(offsets) <= Self.closeOffset {
-                result.longestCloseRun = run
+            // 上中位數 ≤ 門檻，等同子段內「近」樣本嚴格多於「遠」樣本。
+            // 遞減前綴分數配合反向掃描，線性時間找出最長合格子段。
+            var scores = [0]
+            for sample in offsets {
+                scores.append(scores[scores.count - 1] + (sample.distance <= Self.closeOffset ? 1 : -1))
+            }
+            if let score = scores.last, score > 0 {
+                result.longestCloseRun = max(result.longestCloseRun, run)
+            } else {
+                var starts: [Int] = []
+                for i in offsets.indices {
+                    if starts.last.map({ scores[i] < scores[$0] }) ?? true { starts.append(i) }
+                }
+                for end in stride(from: offsets.count, through: 1, by: -1) {
+                    while let start = starts.last, scores[start] < scores[end] {
+                        // 側道整段不合格時，孤立一筆近距樣本不足以另認一段道路。
+                        if end - start >= 2 {
+                            result.longestCloseRun = max(result.longestCloseRun,
+                                                          offsets[end - 1].end - offsets[start].start)
+                        }
+                        starts.removeLast()
+                    }
+                }
             }
             run = 0
             gap = 0
@@ -153,9 +198,10 @@ public struct RoadMatcher: Sendable {
                 let p = Self.interpolate(a, b, (Double(s) + 0.5) / Double(samples))
                 if let offset = nearestOffset(p, bearing: bearing) {
                     result.total += part
-                    run += part + gap
+                    let start = run + gap
+                    run = start + part
                     gap = 0
-                    offsets.append(offset)
+                    offsets.append((offset, start, run))
                 } else {
                     gap += part
                     if gap > Self.maxGap { finishRun() }
@@ -185,11 +231,6 @@ public struct RoadMatcher: Sendable {
             }
         }
         return best
-    }
-
-    private static func median(_ values: [Double]) -> Double {
-        guard !values.isEmpty else { return .infinity }
-        return values.sorted()[values.count / 2]
     }
 
     private static func interpolate(_ a: GeoPoint, _ b: GeoPoint, _ t: Double) -> GeoPoint {

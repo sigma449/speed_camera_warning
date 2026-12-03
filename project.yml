@@ -57,6 +57,7 @@ targets:
           - audio
         NSLocationWhenInUseUsageDescription: 需要你的位置，才能在接近測速照相時提醒你，並提供導航。
         NSLocationAlwaysAndWhenInUseUsageDescription: 需要你的位置，才能在螢幕關閉或使用其他 App 時持續提醒測速照相。
+        NSMotionUsageDescription: 行車紀錄開啟時，會一併記錄氣壓計的高度變化，用來分析上下高架；只存在這支手機，不允許也能照常記錄位置。
         NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false
     settings:

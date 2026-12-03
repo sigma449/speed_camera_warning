@@ -21,6 +21,7 @@ struct SpeedCamActivityState: Codable, Hashable {
     // 測速照相
     var cameraTypeName: String?
     var cameraSymbol: String?
+    var cameraDetail: String?
     var distanceMeters: Double?
     var speedLimit: Int?
     var isOverspeed: Bool = false
@@ -33,6 +34,8 @@ struct SpeedCamActivityState: Codable, Hashable {
     var sectionZero: Bool = false
     /// 依剩餘距離算出的建議時速（剩下的路照這個以下開，平均不會超過速限＋容許值）。
     var sectionSuggestedKmh: Int?
+    /// 到終點還剩多遠（取到 100 m，避免 Live Activity 一直更新）。舊版沒有這欄時為 nil。
+    var sectionRemainingMeters: Double?
 
     // 導航
     var maneuverText: String?
@@ -82,12 +85,20 @@ extension SpeedCamActivityState {
     /// 預覽、CI 截圖用的範例資料。
     static let previewCamera = Self(mode: .camera, cameraTypeName: "測速照相", cameraSymbol: "camera.fill",
                                     distanceMeters: 280, speedLimit: 50, currentSpeedKmh: 48)
+    static let previewMobile = Self(mode: .camera, cameraTypeName: "常見移動測速", cameraSymbol: "binoculars.fill",
+                                    cameraDetail: "公告熱點・非即時執法", distanceMeters: 300, currentSpeedKmh: 48)
+    static let previewTech = Self(mode: .camera, cameraTypeName: "路口科技執法", cameraSymbol: "video.fill",
+                                  cameraDetail: "取締：闖紅燈、未依標線行駛", distanceMeters: 300, currentSpeedKmh: 48)
+    static let previewNoise = Self(mode: .camera, cameraTypeName: "聲音照相", cameraSymbol: "speaker.wave.2.fill",
+                                   distanceMeters: 300, currentSpeedKmh: 48)
     static let previewOverspeed = Self(mode: .camera, cameraTypeName: "測速照相", cameraSymbol: "camera.fill",
                                        distanceMeters: 120, speedLimit: 50, isOverspeed: true, currentSpeedKmh: 63)
     static let previewSection = Self(mode: .section, sectionEarliestExit: Date().addingTimeInterval(125),
-                                     sectionAverageKmh: 58, sectionLimit: 60, sectionSuggestedKmh: 54, currentSpeedKmh: 57)
+                                     sectionAverageKmh: 58, sectionLimit: 60, sectionSuggestedKmh: 54,
+                                     sectionRemainingMeters: 12_300, currentSpeedKmh: 57)
     static let previewSectionZero = Self(mode: .section, sectionEarliestExit: Date(),
-                                         sectionAverageKmh: 55, sectionLimit: 60, sectionZero: true, currentSpeedKmh: 60)
+                                         sectionAverageKmh: 55, sectionLimit: 60, sectionZero: true,
+                                         sectionRemainingMeters: 400, currentSpeedKmh: 60)
     static let previewNavigation = Self(mode: .navigation, maneuverText: "右轉進入忠孝東路",
                                         maneuverSymbol: "arrow.turn.up.right", maneuverDistance: 350,
                                         currentSpeedKmh: 42)
@@ -106,7 +117,7 @@ extension SpeedCamActivityState {
     /// 區間倒數中，快到要轉彎的地方。
     static let previewSectionWithTurn = Self(mode: .section, sectionEarliestExit: Date().addingTimeInterval(125),
                                              sectionAverageKmh: 58, sectionLimit: 60, sectionSuggestedKmh: 54,
-                                             maneuverText: "下交流道 95A出口", maneuverSymbol: "arrow.up.right",
+                                             sectionRemainingMeters: 2_300, maneuverText: "下交流道 95A出口", maneuverSymbol: "arrow.up.right",
                                              maneuverDistance: 280, currentSpeedKmh: 57)
     /// 接近照相點，快到要轉彎的地方。
     static let previewCameraWithTurn = Self(mode: .camera, cameraTypeName: "測速照相", cameraSymbol: "camera.fill",

@@ -14,6 +14,8 @@ public enum CameraType: String, Codable, CaseIterable, Sendable {
     case tech
     /// 流動測速熱點
     case mobile
+    /// 聲音照相（不是超速取締）
+    case noise
 
     /// 語音和畫面上使用的中文名稱。
     public var displayName: String {
@@ -22,16 +24,17 @@ public enum CameraType: String, Codable, CaseIterable, Sendable {
         case .redLight: return "闖紅燈照相"
         case .redLightSpeed: return "測速及闖紅燈照相"
         case .section: return "區間測速"
-        case .tech: return "科技執法"
-        case .mobile: return "流動測速"
+        case .tech: return "路口科技執法"
+        case .mobile: return "常見移動測速"
+        case .noise: return "聲音照相"
         }
     }
 
     /// 這種照相會不會取締超速（決定要不要做超速警示）。
     public var enforcesSpeed: Bool {
         switch self {
-        case .fixed, .redLightSpeed, .section, .mobile: return true
-        case .redLight, .tech: return false
+        case .fixed, .redLightSpeed, .section: return true
+        case .redLight, .tech, .mobile, .noise: return false
         }
     }
 }
@@ -66,7 +69,7 @@ public struct Camera: Codable, Hashable, Identifiable, Sendable {
     public var lon: Double
     /// 取締的行車方向（車輛行進的方位角）。nil 表示資料沒有方向或雙向。
     public var heading: Double?
-    /// 雙向照相的道路軸向：0 = 南北向、90 = 東西向。nil 表示不知道。
+    /// 雙向照相的道路軸向（0..<180）：0 = 南北、45 = 東北–西南、90 = 東西、135 = 西北–東南。
     /// 有 heading 時不使用。
     public var axis: Double?
     /// 速限（km/h）。
@@ -76,11 +79,23 @@ public struct Camera: Codable, Hashable, Identifiable, Sendable {
     public var district: String?
     /// 高架或平面。App 分不出使用者在哪一層，所以提醒時念出來讓駕駛判斷。
     public var level: RoadLevel?
+    /// 已人工核實的區間關聯（例如中仁隧道的相機離起終點直線超過 300 m）。
+    public var sectionGroupID: String?
+    /// 保留來源的取締項目與適用條件，不把有速限欄的科技執法一律當成測速。
+    public var enforcementItems: String?
+    public var conditions: String?
+    public var source: String?
+    public var sourceID: String?
+    public var sourceURL: String?
+    public var positionMethod: String?
 
     public init(id: String, type: CameraType, lat: Double, lon: Double,
                 heading: Double? = nil, speedLimit: Int? = nil,
                 address: String = "", city: String? = nil, district: String? = nil,
-                axis: Double? = nil, level: RoadLevel? = nil) {
+                axis: Double? = nil, level: RoadLevel? = nil, sectionGroupID: String? = nil,
+                enforcementItems: String? = nil, conditions: String? = nil,
+                source: String? = nil, sourceID: String? = nil, sourceURL: String? = nil,
+                positionMethod: String? = nil) {
         self.id = id
         self.type = type
         self.lat = lat
@@ -92,6 +107,13 @@ public struct Camera: Codable, Hashable, Identifiable, Sendable {
         self.city = city
         self.district = district
         self.level = level
+        self.sectionGroupID = sectionGroupID
+        self.enforcementItems = enforcementItems
+        self.conditions = conditions
+        self.source = source
+        self.sourceID = sourceID
+        self.sourceURL = sourceURL
+        self.positionMethod = positionMethod
     }
 
     public var point: GeoPoint { GeoPoint(lat: lat, lon: lon) }
@@ -104,6 +126,63 @@ public struct Camera: Codable, Hashable, Identifiable, Sendable {
         (levelName ?? "") + type.displayName
     }
 
+    public var enforcesSpeed: Bool {
+        guard type != .mobile && type != .noise else { return false }
+        if let items = enforcementItems {
+            return items.contains("超速") || items.contains("測速")
+        }
+        return type.enforcesSpeed
+    }
+
+    /// 闖紅燈沿用兩段提醒；科技須明列「闖紅燈」，不由泛稱號誌違規推定。
+    public var usesTwoStageAlert: Bool {
+        enforcesSpeed || type == .redLight
+            || (type == .tech && enforcementItemList.contains { $0.contains("闖紅燈") })
+    }
+
+    private var enforcementItemList: [String] {
+        (enforcementItems ?? "").components(separatedBy: CharacterSet(charactersIn: "、，,；;／/\n\r"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private static func isParkingItem(_ item: String) -> Bool {
+        let text = item.components(separatedBy: .whitespacesAndNewlines).joined()
+        let pattern = #"^(?:(?:違規|不依規定|未依規定)?(?:臨時)?停車|(?:違規)?臨停|違停|(?:違規)?併排(?:停車|臨時停車|臨停)|(?:紅|黃|紅黃)線(?:違規)?(?:停車|臨時停車|臨停|違停)|(?:禁止|禁)(?:臨時)?停車)(?:取締|偵測)?$"#
+        return text.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    public var isParkingOnlyTechnology: Bool {
+        let items = enforcementItemList
+        return type == .tech && !items.isEmpty && items.allSatisfy(Self.isParkingItem)
+    }
+
+    /// 保留來源原文供詳細資訊使用；提醒清單穩定地將停車項目排到最後。
+    public var prioritizedEnforcementItems: String? {
+        guard type == .tech else { return enforcementItems }
+        let items = enforcementItemList
+        guard !items.isEmpty else { return enforcementItems }
+        return (items.filter { !Self.isParkingItem($0) } + items.filter(Self.isParkingItem)).joined(separator: "、")
+    }
+
+    /// 語音念的類型。科技執法只念「科技執法」（2026-11-22 使用者：連取締項目一起念太長），項目留在畫面與詳情。
+    public var alertDescription: String {
+        guard type == .tech else { return displayTypeName }
+        return (levelName ?? "") + "科技執法"
+    }
+
+    public var reminderDetail: String? {
+        if type == .mobile { return "公告熱點・非即時執法" }
+        guard let items = prioritizedEnforcementItems, !items.isEmpty else { return nil }
+        return "取締：\(items)"
+    }
+
+    public var enforcementDetail: String? {
+        if type == .mobile { return "公告熱點・非即時執法" }
+        guard let items = enforcementItems, !items.isEmpty else { return nil }
+        return "取締：\(items)"
+    }
+
     /// 橫幅放得下的字數（約略值，中英數混合）。
     private static let shortAddressLimit = 18
 
@@ -111,6 +190,10 @@ public struct Camera: Codable, Hashable, Identifiable, Sendable {
     /// 放得下就用原文；太長才拿掉括號裡的補充說明，多段的只留第一段。
     /// 括號可能在中間（例如「員林市(埔心鄉)中山路1段」），所以是拿掉括號，不是切在括號前面。
     public var shortAddress: String {
+        if positionMethod == "user", source == "自行新增",
+           address == String(format: "自行新增（%.5f, %.5f）", lat, lon) {
+            return "所選位置"
+        }
         guard address.count > Self.shortAddressLimit else { return address }
         var result = ""
         var depth = 0
@@ -210,6 +293,13 @@ public struct SpeedSection: Codable, Hashable, Identifiable, Sendable {
 
     /// 判斷是否同方向進入區間時使用的方向：有起點道路方向就用它，否則用起終點直線方向。
     public var entryHeading: Double { startHeading ?? heading }
+
+    /// 從路形末端往回 40 公尺的內插點看向終點門架；沒有路形時用起終點直線方位。
+    public var exitHeading: Double {
+        guard let path, path.count >= 2 else { return heading }
+        let before = RoadSnapping.point(along: Array(path.reversed()), at: 40)
+        return GeoMath.bearing(from: before, to: end)
+    }
 
     /// 同一段區間的兩個方向（id 結尾 -f／-r）共用的群組 ID，用於個別容許值設定。
     public var groupID: String {
