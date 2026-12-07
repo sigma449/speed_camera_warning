@@ -138,6 +138,8 @@ final class AppModel: ObservableObject {
     private var sectionTracker: SectionSpeedTracker
     private var demoTask: Task<Void, Never>?
     private var didAppear = false
+    /// 背景被系統叫起時延後的自動巡航，畫面進到前景才開始（見 onAppear）。
+    private var autoStartPending = false
     /// 巡航中每秒執行：沒有定位時讓區間倒數繼續跑，Live Activity 沒開始成功時再試一次。
     private var tickTask: Task<Void, Never>?
     private var lastActivityAttempt = Date.distantPast
@@ -326,9 +328,19 @@ final class AppModel: ObservableObject {
         } else if mapAppearance.comparison == nil {
             refineSectionLengths()
             requestRoadSnapping(near: searchCenter.map { GeoPoint(lat: $0.latitude, lon: $0.longitude) })
-            // 打開 App 就開始測速偵測（可在設定關閉）。
+            // 打開 App 就開始測速偵測（可在設定關閉），但只算使用者真的打開畫面。
+            // 從多工畫面滑掉 App 後，背景定位會讓系統立刻在背景把 App 叫起來；這時若又開始巡航，
+            // 定位就一直關不掉（2026-12-07 實測：滑掉後多出一趟 17 分鐘的行車紀錄）。
+            // 背景啟動先記著、等畫面進到前景才開始；沒有重新建立背景定位，系統幾秒內就會收掉。
+            // 代價：iOS 自己在背景結束 App（例如記憶體不足）後也不會自動接回，要再打開 App。
             if AppPreferences.autoStartCruise && !showGallery {
-                startCruise()
+                if UIApplication.shared.applicationState == .background {
+                    autoStartPending = true
+                    Logger(subsystem: "tw.speedcammap.app", category: "launch")
+                        .notice("背景啟動：不自動巡航，等打開畫面再開始")
+                } else {
+                    startCruise()
+                }
             }
         }
         if !isCruising || !settings.liveActivityEnabled || demoMode {
@@ -342,6 +354,10 @@ final class AppModel: ObservableObject {
 
     func sceneBecameActive() {
         guard !showGallery else { return }
+        if autoStartPending {
+            autoStartPending = false
+            if AppPreferences.autoStartCruise { startCruise() }
+        }
         if savedPlacesPersist && !savedPlacesEdited {
             let stored = SavedPlaceStore.load()
             savedPlaces = stored.0
@@ -910,6 +926,16 @@ final class AppModel: ObservableObject {
         if let first = navigation.firstInstruction { text += "，\(first)" }
         announcer.speak(text)
         statusMessage = navigation.routeHintWarning
+    }
+
+    /// 使用者從多工畫面滑掉 App 時，iOS 可能先通知（Apple 不保證每次都有）。
+    /// 趁這時關掉定位和背景定位：結束前已關掉，系統就不會再把 App 叫回來；行車紀錄寫完，卡片盡量收掉。
+    func prepareForTermination() {
+        guard !showGallery, !demoMode, isCruising else { return }
+        Logger(subsystem: "tw.speedcammap.app", category: "launch").notice("App 即將結束：停止巡航")
+        if tripLogEnabled { tripRecorder.record(note: "app terminating") }
+        activity.endBeforeTermination()
+        stopCruise()
     }
 
     /// 改語言後重新開啟 App 之前：結束巡航（Live Activity 也一起結束）。

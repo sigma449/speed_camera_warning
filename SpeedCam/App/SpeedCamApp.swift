@@ -1,7 +1,18 @@
 import SwiftUI
 
+/// 只用來接「App 即將結束」：SwiftUI 的 scenePhase 不會通知這件事。
+@MainActor
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    weak var model: AppModel?
+
+    func applicationWillTerminate(_ application: UIApplication) {
+        model?.prepareForTermination()
+    }
+}
+
 @main
 struct SpeedCamApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -23,7 +34,10 @@ struct SpeedCamApp: App {
                 }
             }
             .environmentObject(model)
-            .onAppear { model.onAppear() }
+            .onAppear {
+                appDelegate.model = model
+                model.onAppear()
+            }
             .onChange(of: scenePhase) { phase in
                 if phase == .active { model.sceneBecameActive() }
                 if phase == .background { model.sceneEnteredBackground() }

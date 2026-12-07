@@ -17,6 +17,8 @@ protocol LiveActivityControlling: AnyObject {
     /// 不管節流，立刻更新一次（例如剛接上 CarPlay）。
     func refresh(_ state: SpeedCamActivityState)
     func end()
+    /// App 即將被結束：最多等 1 秒真的收掉卡片（一般的 `end()` 來不及在結束前跑）。
+    func endBeforeTermination()
 }
 
 enum LiveActivityFactory {
@@ -39,6 +41,7 @@ final class NoLiveActivity: LiveActivityControlling {
     func update(_ state: SpeedCamActivityState, alert: ActivityAlertContent?) {}
     func refresh(_ state: SpeedCamActivityState) {}
     func end() {}
+    func endBeforeTermination() {}
 }
 
 /// 管理 Live Activity：開始、節流更新、結束。
@@ -169,6 +172,25 @@ final class ActivityController: LiveActivityControlling {
         startedAt = nil
         lastState = nil
         lastUpdate = .distantPast
+    }
+
+    /// `end()` 的結束工作排在主執行緒，App 被結束前輪不到。這裡改在背景結束、主執行緒最多等 1 秒；
+    /// 等不到就留給 120 秒過期顯示「已停止更新」。
+    func endBeforeTermination() {
+        let existing = Activity<SpeedCamActivityAttributes>.activities
+        end()
+        guard !existing.isEmpty else { return }
+        let group = DispatchGroup()
+        for item in existing {
+            group.enter()
+            Task.detached {
+                await item.end(nil, dismissalPolicy: .immediate)
+                group.leave()
+            }
+        }
+        if group.wait(timeout: .now() + 1) == .timedOut {
+            activityLog.warning("App 結束前 1 秒內沒能結束 Live Activity，留給過期顯示")
+        }
     }
 
     private func send(_ state: State, alert: ActivityAlertContent?) {

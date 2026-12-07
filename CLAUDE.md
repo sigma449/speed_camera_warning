@@ -78,8 +78,9 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - **偏離路線**：離線 50 m 持續 5 秒，或方向差 ≥50° 且離線 30 m 持續 3 秒；未回線每 15 秒重規劃，規劃中不顯舊下一步。
 - **Live Activity 開始和更新**：前景開始失敗每 5 秒重試；重開接手既有，不結束重開。更新不排隊、只留最新，距離／車速最多每 2 秒；接 CarPlay（carAudio）主動更新；設定列狀態／失敗原因。
 - **滑掉 App（第二階段 B）**：保留背景巡航，初次 request／每次更新設 120 秒 `staleDate`。Widget 各版（含 `.small`／動態島）過期顯「已停止更新」、隱藏舊車速／距離／倒數／超速底色，非移除。重開接 active／stale；本次不巡航或關 Live Activity 則結束殘留。停止巡航同時取消預覽／每秒工作、重設核心；移除卡片回 App 停巡航或鎖屏滑掉，不能依靠強制結束收尾。
+  **多工畫面滑掉＝停巡航（2026-12-07 使用者實測後同意）**：iOS17+ 的 `CLBackgroundActivitySession` 未 invalidate 就被結束，系統會立刻背景叫起 App；原本 `onAppear` 又自動巡航、定位關不掉（滑掉後多一趟17分鐘紀錄）。現在背景啟動（`applicationState == .background`）不巡航、記 `autoStartPending` 等前景再開，並照原規則結束殘留卡片；`applicationWillTerminate`（`AppDelegate`，Apple不保證每次呼叫）盡力停巡航、invalidate、寫完紀錄、最多等1秒收卡。代價：iOS自己結束（記憶體）也不自動接回；15走舊API不被叫起。
 - **Live Activity 提醒**：`ActivityAlertPolicy` 對預告／近距／超速／進區間／歸零以 `alertConfiguration` 更新，每次定位最多一則；每分鐘倒數／持續嗶聲只聲音。非 CarPlay Dashboard 時 Apple 說會底部通知；系統預設音、無靜音選項，可用預設開啟的 `liveActivityAlertsEnabled` 關提醒。
-- **開啟 App 就自動開始巡航**：`AppPreferences.autoStartCruise` 預設開啟、設定可關。
+- **開啟 App 就自動開始巡航**：`AppPreferences.autoStartCruise` 預設開啟、設定可關；只算前景打開，背景被叫起不算（見上條）。
 - **定位恢復（H2）**：定位工作退出清對應世代並記原因；巡航且有權限時每秒／回前景檢查，至少隔 5 秒重啟；舊工作不能清新工作，舊版暫時性 `locationUnknown` 保留工作。
 - **搜尋目的地**：`MKLocalSearchCompleter` 邊打邊出候選、快速搜尋（加油站／停車場等）、最近目的地最多 15 筆。搜尋／選候選共用可取消工作，以世代／查詢／畫面存活驗回填；關閉／選定立即失效化，晚到不得改目的地。
 - **常用地點（2026-11-27 使用者要求）**：Core `SavedPlaces`：住家、公司各一（再設即取代），常用最多 20、同名 50 m 內更新不重複，改名 trim／空白回原名／30 字；App `SavedPlaceStore` 存 UserDefaults `savedPlaces.v1`，解碼失敗原值備份 `.unreadable` 一次，未編輯時回前景重讀，只存本機、不上傳／匯出。
