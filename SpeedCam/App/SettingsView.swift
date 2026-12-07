@@ -81,6 +81,7 @@ struct SettingsView: View {
                     } footer: {
                         Text("只存在這支手機，不會上傳。搜尋目的地時會列在最上面，點一下就預覽路線。")
                     }
+                    MapStyleSettings()
                     BannerStyleSettings()
                     Section {
                         Toggle("移動式熱點", isOn: $model.settings.mobileHotspotsEnabled)
@@ -269,6 +270,46 @@ struct BannerStyleSettings: View {
             Text(detail).font(.footnote).foregroundStyle(.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// 底圖樣式（2026-12-07 使用者要求接近 Google 導航、凸顯道路）。立即生效，「恢復預設值」不動。
+struct MapStyleSettings: View {
+    var selection: Binding<MapBaseStyle>? = nil
+
+    var body: some View {
+        if let selection {
+            Self.section(selection)
+        } else {
+            StoredSelection()
+        }
+    }
+
+    // 僅正式畫面建立 AppStorage；截圖使用記憶體 Binding。
+    private struct StoredSelection: View {
+        @AppStorage(AppPreferences.mapBaseStyleKey) private var style = MapBaseStyle.defaultStyle
+        var body: some View { MapStyleSettings.section($style) }
+    }
+
+    private static func section(_ selection: Binding<MapBaseStyle>) -> some View {
+        Section {
+            Picker("地圖樣式", selection: selection) {
+                ForEach(MapBaseStyle.allCases) { style in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(style.title)
+                        Text(style.detail).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .tag(style)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } header: {
+            Text("地圖樣式")
+        } footer: {
+            Text("導航走過的路段一律顯示灰色。Apple 不開放修改道路顏色，道路優先是隱藏大部分地標和 3D 建物，讓道路比較清楚。")
+        }
     }
 }
 

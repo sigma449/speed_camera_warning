@@ -235,7 +235,12 @@ final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
         deactivateTask?.cancel()
         let session = AVAudioSession.sharedInstance()
         do {
-            try session.setCategory(.playback, mode: .voicePrompt,
+            // 2026-12-07 使用者回報：媒體音量 0、靜音模式時「測速照相啟動」仍很大聲。
+            // .voicePrompt 是導航提示模式，系統可能用導航提示自己的音量、不跟媒體音量（Apple 文件沒寫，待實機確認）。
+            // 只有接 CarPlay／車用音響時用它，讓車機用導航音量播；手機喇叭和耳機改用一般播放，跟媒體音量走。
+            // 類別維持 .playback：靜音模式下照常提醒（行車提醒不能因為靜音就沒聲音）。
+            let inCar = session.currentRoute.outputs.contains { $0.portType == .carAudio }
+            try session.setCategory(.playback, mode: inCar ? .voicePrompt : .default,
                                     options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
             try session.setActive(true)
             return true

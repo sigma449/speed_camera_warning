@@ -75,8 +75,12 @@ final class BarometerRecorder {
         isRunning = false
     }
 
-    /// CoreMotion 的 timestamp 是開機後秒數，轉成和定位同一個時間軸。
-    private static func date(of timestamp: TimeInterval) -> Date {
-        Date(timeIntervalSinceNow: timestamp - ProcessInfo.processInfo.systemUptime)
+    /// CoreMotion 的 timestamp 照文件是開機後秒數，轉成和定位同一個時間軸。
+    /// 2026-12-05／06 實測 iOS 27 的絕對高度（CMAbsoluteAltitudeData）卻是 2001 年起算的秒數，
+    /// 照開機秒數換算會寫成 2052 年；比開機時間大一天以上就當作 2001 年起算。
+    static func date(of timestamp: TimeInterval, uptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                     now: Date = Date()) -> Date {
+        if timestamp > uptime + 86_400 { return Date(timeIntervalSinceReferenceDate: timestamp) }
+        return now.addingTimeInterval(timestamp - uptime)
     }
 }

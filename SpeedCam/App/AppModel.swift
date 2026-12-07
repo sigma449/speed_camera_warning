@@ -37,8 +37,14 @@ final class AppModel: ObservableObject {
     @Published private(set) var sectionStatus: SectionStatus?
     /// 正在接近、還沒進入的區間。
     @Published private(set) var sectionApproach: SectionApproach?
-    @Published private(set) var routeProgress: RouteProgress?
+    @Published private(set) var routeProgress: RouteProgress? {
+        didSet { updateTraveledRoute() }
+    }
     @Published private(set) var route: MKRoute?
+    /// 導航中已經走過的路線，地圖畫成灰色蓋在藍線上（2026-12-07 使用者要求）。
+    @Published private(set) var traveledRoute: MKPolyline?
+    private var traveledDistance = 0.0
+    private weak var traveledRouteSource: MKRoute?
     @Published private(set) var destinationName: String?
     @Published private(set) var destinationCoordinate: CLLocationCoordinate2D?
     @Published private(set) var isCalculatingRoute = false
@@ -942,6 +948,25 @@ final class AppModel: ObservableObject {
     func prepareForRelaunch() {
         cancelPreview()
         stopCruise()
+    }
+
+    /// 依導航進度更新灰色的已走路段。每前進 10 m 才換一次折線，避免每秒重畫整條。
+    /// 偏離路線時保留上一次的灰線；換了新路線（重新規劃）就從新路線起點重算。
+    private func updateTraveledRoute() {
+        guard let progress = routeProgress, let route, navigation.isActive else {
+            if traveledRoute != nil { traveledRoute = nil }
+            traveledRouteSource = nil
+            traveledDistance = 0
+            return
+        }
+        guard !progress.isOffRoute, let distance = navigation.traveledDistance(for: progress),
+              distance.isFinite else { return }
+        guard traveledRouteSource !== route || abs(distance - traveledDistance) >= 10 else { return }
+        traveledRouteSource = route
+        traveledDistance = distance
+        let points = navigation.traveledPath(upTo: distance)
+        traveledRoute = points.count > 1
+            ? MKPolyline(coordinates: points.map(\.coordinate), count: points.count) : nil
     }
 
     func endNavigation(silently: Bool = false) {

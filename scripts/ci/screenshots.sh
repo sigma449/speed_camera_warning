@@ -90,6 +90,7 @@ wait_for_ui() {
 
 wait_for_comparison() {
   local marker="map comparison ready mode=$1 style=$2 emphasis=$3 legacy=$4 source=demo"
+  if [[ -n "${5:-}" ]]; then marker+=" map=$5"; fi
   wait_for_ui "${marker}"
   sleep 6
 }
@@ -349,6 +350,18 @@ for style in current whiteCasing darkCasing; do
       -routeLineStyle "${style}" -mapEmphasis "${emphasis}" -routeComparison navigation3D
     wait_for_comparison navigation3D "${style}" "${emphasis}" false
     shot "36-route-navigation3d-${style}-${emphasis}"
+  done
+done
+
+# 底圖樣式：道路優先（預設）／深色／Apple 原樣，2D 與 3D 導航鏡頭都畫出灰色的已走路段。
+for map_style in roads dark apple; do
+  for mode in navigation2D navigation3D; do
+    launch_app -autoStartCruise NO -routeStyleDemo -mapStyle "${map_style}" -routeComparison "${mode}"
+    wait_for_comparison "${mode}" current current false "${map_style}"
+    shot "41-map-style-${map_style}-${mode}"
+    launch_app -legacyUI -autoStartCruise NO -routeStyleDemo -mapStyle "${map_style}" -routeComparison "${mode}"
+    wait_for_comparison "${mode}" current current true "${map_style}"
+    shot "42-map-style-legacy-${map_style}-${mode}"
   done
 done
 

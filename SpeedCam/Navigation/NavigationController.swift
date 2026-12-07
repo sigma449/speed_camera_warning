@@ -97,6 +97,16 @@ final class NavigationController {
         return gradeSeparated.suppressedCameraIDs(along: tracker.totalDistance - progress.distanceRemaining)
     }
 
+    /// 沿路線已經走了多遠（公尺）；沒有導航時是 nil。
+    func traveledDistance(for progress: RouteProgress) -> Double? {
+        tracker.map { $0.totalDistance - progress.distanceRemaining }
+    }
+
+    /// 已經走過的那段路線（地圖畫成灰色），和導航進度用同一條折線。
+    func traveledPath(upTo distance: Double) -> [GeoPoint] {
+        tracker.map { RouteTrail.traveled($0.polyline, upTo: distance) } ?? []
+    }
+
     func stop() {
         route = nil
         destination = nil

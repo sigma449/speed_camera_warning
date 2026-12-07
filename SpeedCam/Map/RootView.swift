@@ -10,6 +10,7 @@ private let uiLog = Logger(subsystem: "tw.speedcammap.app", category: "ui")
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
     @AppStorage(AppPreferences.bannerCombineStyleKey) private var combineStyle: BannerCombineStyle = BannerCombineStyle.defaultStyle
+    @AppStorage(AppPreferences.mapBaseStyleKey) private var storedMapStyle: MapBaseStyle = MapBaseStyle.defaultStyle
     @State private var placeFeedback: String?
     @StateObject private var follow = MapFollowController()
     @State private var visibleRegion: MKCoordinateRegion?
@@ -122,9 +123,14 @@ struct RootView: View {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             guard !Task.isCancelled else { return }
             if let mode = model.mapAppearance.comparison {
-                follow.preview(cameraCenter: MapAppearance.demoCameraCenter,
-                               distance: mode == .preview ? 5_000 : 3_800,
-                               heading: 180, pitch: mode == .preview ? 0 : 55)
+                let distance: Double
+                switch mode {
+                case .preview: distance = 5_000
+                case .navigation2D: distance = 1_500
+                case .navigation3D: distance = 3_800
+                }
+                follow.preview(cameraCenter: MapAppearance.demoCameraCenter, distance: distance,
+                               heading: 180, pitch: mode == .navigation3D ? 55 : 0)
                 reportComparisonReady(mode: mode)
                 return
             }
@@ -226,7 +232,7 @@ struct RootView: View {
         let appearance = model.mapAppearance
         let legacy: Bool
         if #available(iOS 17, *), !LegacySupport.forced { legacy = false } else { legacy = true }
-        uiLog.notice("map comparison ready mode=\(mode.rawValue, privacy: .public) style=\(appearance.routeLineStyle.rawValue, privacy: .public) emphasis=\(appearance.emphasis.rawValue, privacy: .public) legacy=\(legacy, privacy: .public) source=demo")
+        uiLog.notice("map comparison ready mode=\(mode.rawValue, privacy: .public) style=\(appearance.routeLineStyle.rawValue, privacy: .public) emphasis=\(appearance.emphasis.rawValue, privacy: .public) legacy=\(legacy, privacy: .public) source=demo map=\(mapStyle.rawValue, privacy: .public)")
     }
 
     /// 地點階段停 3 秒後看路線；路線階段倒數 10 秒後開始導航。使用者拖動地圖就停止自動前進。
@@ -354,7 +360,9 @@ struct RootView: View {
                       highlightedCameraID: model.cameraTarget?.camera.id,
                       selectedCameraID: $selectedCameraID,
                       routeLine: legacyRouteLine,
+                      traveledLine: traveledLine,
                       appearance: model.mapAppearance,
+                      baseStyle: mapStyle,
                       canSelectPlace: model.canSelectMapPlace,
                       pin: legacyPin,
                       sections: model.sectionOverlays,
@@ -386,6 +394,18 @@ struct RootView: View {
         return LegacyMapView.RouteLine(polyline: route.polyline, isPreview: false)
     }
 
+    /// 目前使用的底圖樣式：設定值，CI 可用 `-mapStyle` 暫時覆寫。
+    private var mapStyle: MapBaseStyle { MapBaseStyle.resolved(stored: storedMapStyle) }
+
+    /// 導航中已經走過的路段（灰色）；預覽路線不畫。
+    private var traveledLine: MKPolyline? {
+        if let mode = model.mapAppearance.comparison {
+            return mode.showsTraveled ? MapAppearance.demoTraveledPolyline : nil
+        }
+        guard model.preview == nil, model.route != nil else { return nil }
+        return model.traveledRoute
+    }
+
     private var legacyPin: LegacyMapView.Pin? {
         if let p = model.preview {
             return LegacyMapView.Pin(title: p.name, latitude: p.coordinate.latitude,
@@ -403,6 +423,7 @@ struct RootView: View {
     @available(iOS 17, *)
     private var modernMap: some View {
         ModernMapView(model: model, follow: follow, cameras: visibleCameras, selectedCameraID: $selectedCameraID,
+                      baseStyle: mapStyle, traveledLine: traveledLine,
                       onRegionChange: { region in
                           visibleRegion = region
                           model.requestRoadSnapping(near: GeoPoint(lat: region.center.latitude, lon: region.center.longitude))

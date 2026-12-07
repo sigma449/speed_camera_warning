@@ -28,6 +28,7 @@ enum SavedPlacesGalleryData {
 struct SavedPlacesGalleryView: View {
     @EnvironmentObject private var model: AppModel
     @State private var style = BannerCombineStyle.defaultStyle
+    @State private var mapStyle = MapBaseStyle.defaultStyle
     @State private var feedback: String?
     private let scenario: String
 
@@ -54,7 +55,10 @@ struct SavedPlacesGalleryView: View {
                     }
                 case "banner-style":
                     AdaptiveNavigationStack {
-                        Form { BannerStyleSettings(selection: $style) }
+                        Form {
+                            BannerStyleSettings(selection: $style)
+                            MapStyleSettings(selection: $mapStyle)
+                        }
                             .navigationTitle("設定")
                             .navigationBarTitleDisplayMode(.inline)
                     }

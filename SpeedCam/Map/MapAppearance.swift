@@ -1,6 +1,7 @@
 import Foundation
 import MapKit
 import os
+import SpeedCamCore
 import UIKit
 
 enum RouteLineStyle: String {
@@ -15,6 +16,60 @@ enum RouteLineStyle: String {
     }
 
     static func lineWidth(isPreview: Bool) -> CGFloat { isPreview ? 8 : 7 }
+
+    /// 導航中已經走過的路段（2026-12-07 使用者要求藍線走過的部分改灰色）。
+    static let traveledColor = UIColor.systemGray
+}
+
+/// 底圖樣式。使用者在設定「地圖樣式」裡選；`-mapStyle roads|dark|apple` 只暫時覆寫（CI 比對用，不儲存）。
+/// 2026-12-07 使用者要求接近 Google 導航：凸顯道路本身，不要讓建築和地標搶眼。
+/// MapKit 不能改道路顏色，只能關掉 3D 建物／地形、減少地標，深色版則加大道路和背景的對比。
+enum MapBaseStyle: String, CaseIterable, Identifiable {
+    /// 道路優先：平面地圖，只留加油站、停車場、充電站。
+    case roads
+    /// 道路優先＋深色底圖。
+    case dark
+    /// Apple 原本的標準地圖：全部地標、3D 建物。
+    case apple
+
+    static let defaultStyle: MapBaseStyle = .roads
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .roads: return "道路優先"
+        case .dark: return "道路優先（深色）"
+        case .apple: return "Apple 原樣"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .roads: return "平面地圖，只留加油站、停車場和充電站，道路比較清楚"
+        case .dark: return "同上，底圖改深色，道路和背景對比最大"
+        case .apple: return "Apple 的標準地圖，顯示全部地標和 3D 建物"
+        }
+    }
+
+    /// 道路優先要隱藏大部分地標、改平面；Apple 原樣不動。
+    var focusesOnRoads: Bool { self != .apple }
+    var forcesDark: Bool { self == .dark }
+
+    /// 騎車、開車用得到的地標，其餘都隱藏。
+    static let keptPlaceCategories: [MKPointOfInterestCategory] = [.gasStation, .parking, .evCharger]
+
+    static var launchOverride: MapBaseStyle? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let i = arguments.firstIndex(of: "-mapStyle") else { return nil }
+        guard i + 1 < arguments.count, let style = MapBaseStyle(rawValue: arguments[i + 1]) else {
+            Logger(subsystem: "tw.speedcammap.app", category: "launch").error("無效的地圖啟動參數：-mapStyle")
+            return nil
+        }
+        return style
+    }
+
+    static func resolved(stored: MapBaseStyle) -> MapBaseStyle { launchOverride ?? stored }
 }
 
 enum MapEmphasis: String {
@@ -22,7 +77,10 @@ enum MapEmphasis: String {
 }
 
 enum RouteComparisonMode: String {
-    case preview, navigation3D
+    case preview, navigation2D, navigation3D
+
+    /// 導航鏡頭的對照圖也畫出灰色的已走路段。
+    var showsTraveled: Bool { self != .preview }
 }
 
 /// 只讀本次啟動參數，不寫入使用者偏好設定。
@@ -47,6 +105,14 @@ struct MapAppearance {
         return MKPolyline(coordinates: coordinates, count: coordinates.count)
     }()
     static let demoCameraCenter = CLLocationCoordinate2D(latitude: 25.0165, longitude: 121.5310)
+    /// 示意線走到最接近鏡頭中心的位置為止，當作已經走過的路段。
+    static let demoTraveledPolyline: MKPolyline = {
+        let points = MapItems.coordinates(of: demoPolyline)
+        let center = GeoPoint(lat: demoCameraCenter.latitude, lon: demoCameraCenter.longitude)
+        let trail = RouteTrail.traveled(points, upTo: RouteTrail.distanceAlong(points, nearestTo: center))
+        let coordinates = trail.map(\.coordinate)
+        return MKPolyline(coordinates: coordinates, count: coordinates.count)
+    }()
 
     init(arguments: [String]) {
         routeLineStyle = Self.option("-routeLineStyle", in: arguments) ?? .current

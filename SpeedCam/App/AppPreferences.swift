@@ -6,6 +6,7 @@ enum AppPreferences {
     /// 開啟 App 時自動開始巡航（測速偵測）。SettingsView 用同一個 key 的 @AppStorage。
     static let autoStartCruiseKey = "autoStartCruise"
     static let bannerCombineStyleKey = "bannerCombineStyle"
+    static let mapBaseStyleKey = "mapBaseStyle"
     static let tripLogEnabledKey = "tripLogEnabled"
 
     static var autoStartCruise: Bool {

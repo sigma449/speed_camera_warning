@@ -183,6 +183,14 @@ launch_app -autoStartCruise NO -routeStyleDemo \
 wait_for_ui "map comparison ready mode=navigation3D style=whiteCasing emphasis=muted legacy=true source=demo"
 sleep 6
 shot "ios15-16-route-navigation3d-fallback"
+
+# 道路優先／深色底圖在 iOS 15（無 MKStandardMapConfiguration）只能關地標和建物。
+for map_style in roads dark; do
+  launch_app -autoStartCruise NO -routeStyleDemo -mapStyle "${map_style}" -routeComparison navigation2D
+  wait_for_ui "map comparison ready mode=navigation2D style=current emphasis=current legacy=true source=demo map=${map_style}"
+  sleep 6
+  shot "ios15-21-map-style-${map_style}-navigation2D"
+done
 fi
 
 if selected map; then

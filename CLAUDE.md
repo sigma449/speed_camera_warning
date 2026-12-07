@@ -19,6 +19,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - **兩段提醒**：每段一次；一般預告 300 m／近距 100 m，照相點速限 ≥80 時為 600 m／200 m。依法規設置距離，不用使用者認為太遠的 1,000 m。
 - **近距語音**：已預告且同目標當下超速念「100公尺，超速」，未超速只念「100公尺」；高速用實際設定的「200公尺」，太近念實距。讀目前狀態，不依賴同秒開始事件；合句不另播超速。首次已在近距內仍保留完整句與既有超速語音，此分支待使用者決定。
 - **超速警示**：接近照相點預設每5秒嗶一次；滑桿0.5～10秒、每0.5一格，標題即時「每 N 秒」。App間隔≥1.5秒以0.18秒逐聲對準音訊時鐘，只在嗶時duck；<1.5秒用單一WAV循環持續duck，不另播相機Core嗶聲。降速／通過／隱藏修改／停巡航立即停，可靠定位失聯2.5秒停、不用隧道舊車速嗶；近距／超速語音優先、不補嗶。舊存值缺修訂欄位且為3→5，其餘夾0.5～10、非有限值回5；一般容許值預設0。區間15／30秒、失聯10秒超速顯示及Live Activity不變；背景音訊／CarPlay與逐聲duck實際聽感仍待實機。
+- **語音音量（2026-12-07）**：使用者媒體音量0、靜音模式時啟動語音仍很大聲。類別維持 `.playback`（靜音模式照常提醒）；mode 只有輸出含 `carAudio` 才用 `.voicePrompt`，其餘 `.default` 跟媒體音量（voicePrompt獨立音量為推測、待實機）。
 - **多來源與新提醒類型（第二階段 D，第 13 項已核准）**：接受官方與 OSM，不碰商業私庫；使用者回報先不做。
   - `mobile`＝「常見移動測速」，橫幅補「公告熱點・非即時執法」；`noise`＝「聲音照相」；`tech`＝「路口科技執法」，保留取締項目與適用條件。
   - 熱點、聲音與其他非測速只預告一次，沒有近距／超速嗶聲。科技明列「超速／測速」走兩段；僅可靠一般速限可嗶，未知／條件速限只提醒；原測速距離、預設5秒嗶聲及區間規格不變。
@@ -87,11 +88,14 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
   搜尋頁沒輸入時最上「常用」：住家／公司大按鈕＋常用列，已設點了預覽（名稱「住家」「公司」），未設進頁內指定模式（選結果／候選／最近即存、不導航）；最近目的地與已存同名 100 m 內不重列，右滑「加入常用」、長按可設住家／公司。選點卡標題列星號（實心＝50 m 內已存）開選單設住家／公司／常用或移除；設定→常用地點可指定（`SearchView(assigning:)` 存後關閉）、改名、刪除、排序。
 - **行車紀錄（2026-12-01 使用者同意）**：設定「行車紀錄」預設關；開啟後每趟巡航寫 Application Support `TripLogs/trip-*.csv`（Core `TripLog` 九欄：fix／section／camera／note，事件精簡不含 path），檔案保護 completeUntilFirstUserAuthentication、不備份，最多 10 趟／100 MB；只在使用者按分享時離開手機，恢復預設值不動。
   **氣壓第0步（2026-12-02）**：同檔加 `baro`（CMAltimeter 相對高度／kPa）、iOS15+ `alt`（絕對高度／acc／prec），`BarometerRecorder` 隨紀錄開關／巡航起停；開關時先問「動作與健身」（`NSMotionUsageDescription`），拒絕／無氣壓計只記 note。**僅收資料、不影響任何提醒**；高架判斷待實車匝道資料分析後再談。
+  iOS 27 的 `CMAbsoluteAltitudeData.timestamp` 實測是2001起算（舊版寫成2052年），比開機秒數大一天以上改用 reference date；舊檔分析用前一列時間。
 - **地圖選點（第二階段 B）**：17+ `MapFeature`、16 MKMapView的 `selectableMapFeatures`，全版長按任意點、15僅長按。先卡片名稱／地址／原座標，主動作「開始導航」外觀不變、另有中性次要「新增照相點」；按開始導航才進3秒地點／10秒路線預覽，不直導航。導航／預覽禁選點，相機仍詳情、預覽藏相機；開卡停跟隨／自動回中心、藏底部／回中心，只一主動作。反查失敗提示＋log、仍用原座標；取消／改選使舊結果失效。POI／長按／相機分流／清晰度須iOS操作看圖。
 - **區間在地圖上順著路形畫**：里程牌產 `path`（[[緯度, 經度], ...]），Douglas–Peucker 簡化 6 m；`SpeedSection.displayPath` 畫、無 path 用直線，同段雙向只畫一次。`SectionPathSnapper` 以 Apple 貼路：先起終點一次規劃，長度 0.85～1.2 倍／偏路形 ≤200 m 才採，否則每 1.2 km 分段。
   Application Support的 `snappedSectionPaths.v2.json` 按方向別 `section.id`＋有序精確端點簽章驗，端點變重算、不讀v1／跨 `groupID`。每向一次、間隔1.5秒、近中心優先；同步核心不重設倒數。Apple 明確找不到路才記失敗7天；沒網路／伺服器／持續限流不寫快取，10分鐘後重排。背景估長按ID就地套用、保留active／原起時／預告／超速節流／重入及完成冷卻，不覆新路形，長度未變也不重設。
 - **回到目前位置按鈕**：右下 `MapFollowController` 依 `MapFollowCamera.distance` 車速縮放，預設行向朝上；跟隨再按依序行向→北方→3D、記住選擇。巡航 App 自算 MapCamera，無定位用 `.userLocation` 系統跟隨。
-- **地圖對照（第二階段 B／E，僅內部用途）**：`MapAppearance` 的 `current` 純藍／`whiteCasing` 白框／`darkCasing` 黑框及 `current`／`muted` 底圖僅啟動參數、不持久化；藍線 7 pt、預覽 8 pt／0.85、外描 3 pt，新舊橘區間線皆在導航線下。muted 限 MKMapView iOS 16+，15 原底圖；3D 選擇／55°／高度不改。使用者 2026-11-13 不採新樣式，預設保持原樣。
+- **地圖對照（第二階段 B／E，僅內部用途）**：`MapAppearance` 的 `current` 純藍／`whiteCasing` 白框／`darkCasing` 黑框及 `current`／`muted` 底圖僅啟動參數、不持久化；藍線 7 pt、預覽 8 pt／0.85、外描 3 pt，新舊橘區間線皆在導航線下。muted 限 MKMapView iOS 16+，15 原底圖；3D 選擇／55°／高度不改。使用者 2026-11-13 不採新路線描邊，維持純藍線。
+- **地圖樣式（2026-12-07 使用者要求接近 Google 導航、凸顯道路）**：設定「地圖樣式」（`MapBaseStyle`，`AppPreferences.mapBaseStyleKey`）即時生效、恢復預設值不動：預設 `roads` 平面（17+ `elevation: .flat`、16 `elevationStyle = .flat`＋`showsBuildings=false`、15 只關建物）、地標只留加油站／停車場／充電站；`dark` 同上＋地圖強制深色；`apple` 原標準地圖全地標。MapKit 不能改道路顏色。`-mapStyle` 只暫時覆寫。
+  **導航走過的路段灰色**：`RouteTrail` 依 `總長－剩餘距離` 切同一條折線，App 每前進 10 m 換一次灰線（`systemGray`、與藍線同寬、疊在藍線上）；偏離路線保留舊灰線、新路線重算，預覽不畫。
 - **自動回到中心**：`AutoRecenterPolicy`：滑走後精度 ≤30 m、車速 ≥15 km/h 持續 5 秒，且 10 秒沒碰地圖才回中心。地下無 GPS 通常不觸發，地面／高架捷運、台鐵、高鐵無法分辨（iOS 也算汽車）；TDX 軌道線形留待之後。
 - **高架／平面標示**：地址 `level`：「高架」→elevated，「高架下／平面」→surface，高架相機 350 m 內未標者→surface；語音「高架測速照相／平面測速照相」、橫幅／詳情標籤。CMAltimeter 高度變化排除另一層留待之後。
 - **導航走在高架上略過平面非測速（2026-11-22，使用者建國高架實測）**：Core `GradeSeparatedRoute` 要 Apple 指示「上…高架／快速道路／高速公路／國道」（排除「朝上」、跨子句），或前段已在上面且這次不是下／出口／匝道／轉彎，**且**該步路形疊在 `road_lines.json` 國道＋名稱含高架／快速道路的主線（不含快速公路）；沿路 40 m 內的 `tech`／`redLight`／`noise` 非測速、未標高架、地址無「高架」者，在該段由 `CameraAlertEngine.suppressedCameraIDs` 略過，追蹤中直接放掉、不記冷卻。偏離路線／英文指示／巡航不略過；測速類（含平面測速）、移動熱點照舊。資料端：一邊明寫高架、另一邊是無「高架」實際地址的官方設備不合併（135957 建國／市民高架兩支、基隆東岸高架與下方路口分開）。
@@ -134,7 +138,8 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - `-search 文字`／`-typeSearch 文字`：搜尋／約45秒輸刪；`-settings` 設定；`-vehicleMode car|motorcycleRedYellow|motorcycleWhite` 車種覆寫不儲存。
 - `-mapCenter 緯度,經度 -mapSpan 度數` 範圍；`-previewTo 緯度,經度,名稱` 預覽；`-selectPlace 緯度,經度,名稱` 正式選點反查、不預覽，與previewTo並用則預覽優先。
 - `-routeLineStyle current|whiteCasing|darkCasing -mapEmphasis current|muted` 內部樣式不存。
-- `-routeStyleDemo -routeComparison preview|navigation3D` 固定師大至河岸示意，非可駛路線，不搜尋／規劃／貼齊／巡航；中心25.0165,121.5310朝南，預覽5,000 m／0°、導航3,800 m／55°，預設preview、新舊各3×2、15有備案；不改一般預覽倒數。
+- `-routeStyleDemo -routeComparison preview|navigation2D|navigation3D` 固定師大至河岸示意，非可駛路線，不搜尋／規劃／貼齊／巡航；中心25.0165,121.5310朝南，預覽5,000 m／0°、2D導航1,500 m／0°、3D導航3,800 m／55°（導航兩種畫灰色已走段到鏡頭中心），預設preview、新舊各3×2、15有備案；不改一般預覽倒數。
+- `-mapStyle roads|dark|apple` 底圖樣式暫時覆寫不存；styles 截圖 41／42 為三樣式×2D／3D×新舊地圖，15 拍 roads／dark 2D。
 
 ## 建置與測試
 

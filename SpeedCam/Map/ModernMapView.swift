@@ -9,18 +9,22 @@ struct ModernMapView: View {
     @ObservedObject var follow: MapFollowController
     let cameras: [Camera]
     @Binding var selectedCameraID: String?
+    let baseStyle: MapBaseStyle
+    /// 導航中已經走過的路段，灰色蓋在藍線上。
+    let traveledLine: MKPolyline?
     let onRegionChange: (MKCoordinateRegion) -> Void
     let onUserInteraction: () -> Void
     @State private var selectedFeature: MapFeature?
     @State private var touchLocation: CGPoint?
+    @Environment(\.colorScheme) private var systemColorScheme
 
     var body: some View {
         MapReader { proxy in
             Map(position: $follow.position, selection: $selectedFeature) {
                 content
             }
-            .mapStyle(.standard(emphasis: model.mapAppearance.emphasis == .muted ? .muted : .automatic,
-                                pointsOfInterest: .all, showsTraffic: true))
+            .mapStyle(mapStyle)
+            .environment(\.colorScheme, baseStyle.forcesDark ? .dark : systemColorScheme)
             .mapControls {
                 MapCompass()
                 MapScaleView()
@@ -53,6 +57,16 @@ struct ModernMapView: View {
         }
     }
 
+    private var mapStyle: MapStyle {
+        let emphasis: MapStyle.StandardEmphasis = model.mapAppearance.emphasis == .muted ? .muted : .automatic
+        guard baseStyle.focusesOnRoads else {
+            return .standard(emphasis: emphasis, pointsOfInterest: .all, showsTraffic: true)
+        }
+        // 平面（不畫 3D 建物與地形）、只留少數地標，讓道路本身和導航線最顯眼。
+        return .standard(elevation: .flat, emphasis: emphasis,
+                         pointsOfInterest: .including(MapBaseStyle.keptPlaceCategories), showsTraffic: true)
+    }
+
     @MapContentBuilder
     private var content: some MapContent {
         UserAnnotation()
@@ -80,6 +94,12 @@ struct ModernMapView: View {
             routeContent(MapAppearance.demoPolyline, isPreview: mode == .preview)
         } else if let route = model.route {
             routeContent(route.polyline, isPreview: false)
+        }
+        if let traveledLine {
+            MapPolyline(traveledLine)
+                .stroke(Color(RouteLineStyle.traveledColor),
+                        style: StrokeStyle(lineWidth: RouteLineStyle.lineWidth(isPreview: false),
+                                           lineCap: .round, lineJoin: .round))
         }
         if let preview = model.preview {
             if preview.stage == .route, let route = preview.route {
