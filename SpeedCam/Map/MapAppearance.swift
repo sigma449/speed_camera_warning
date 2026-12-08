@@ -46,7 +46,7 @@ enum MapBaseStyle: String, CaseIterable, Identifiable {
 
     var detail: String {
         switch self {
-        case .roads: return "平面地圖，只留加油站、停車場和充電站，道路比較清楚"
+        case .roads: return "只留加油站、停車場和充電站，道路比較清楚"
         case .dark: return "同上，底圖改深色，道路和背景對比最大"
         case .apple: return "Apple 的標準地圖，顯示全部地標和 3D 建物"
         }
@@ -105,6 +105,12 @@ struct MapAppearance {
         return MKPolyline(coordinates: coordinates, count: coordinates.count)
     }()
     static let demoCameraCenter = CLLocationCoordinate2D(latitude: 25.0165, longitude: 121.5310)
+    /// 灰色和藍色的分界點：2D 導航對照的鏡頭中心（中心點離示意線約 350 m，1,500 m 鏡頭拍不到路線）。
+    static var demoSplitCoordinate: CLLocationCoordinate2D {
+        let count = demoTraveledPolyline.pointCount
+        guard count > 0 else { return demoCameraCenter }
+        return demoTraveledPolyline.points()[count - 1].coordinate
+    }
     /// 示意線走到最接近鏡頭中心的位置為止，當作已經走過的路段。
     static let demoTraveledPolyline: MKPolyline = {
         let points = MapItems.coordinates(of: demoPolyline)

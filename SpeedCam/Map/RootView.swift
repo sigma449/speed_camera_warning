@@ -129,7 +129,8 @@ struct RootView: View {
                 case .navigation2D: distance = 1_500
                 case .navigation3D: distance = 3_800
                 }
-                follow.preview(cameraCenter: MapAppearance.demoCameraCenter, distance: distance,
+                follow.preview(cameraCenter: mode == .navigation2D ? MapAppearance.demoSplitCoordinate
+                                   : MapAppearance.demoCameraCenter, distance: distance,
                                heading: 180, pitch: mode == .navigation3D ? 55 : 0)
                 reportComparisonReady(mode: mode)
                 return
