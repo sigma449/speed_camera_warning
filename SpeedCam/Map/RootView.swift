@@ -27,7 +27,7 @@ struct RootView: View {
     var body: some View {
         GeometryReader { viewport in
             ZStack {
-                map
+                map(topInset: viewport.safeAreaInsets.top)
                     .ignoresSafeArea()
 
                 if !isMapDark {
@@ -366,9 +366,9 @@ struct RootView: View {
     }
 
     @ViewBuilder
-    private var map: some View {
+    private func map(topInset: CGFloat) -> some View {
         if #available(iOS 17, *), !LegacySupport.forced {
-            modernMap
+            modernMap(topInset: topInset)
         } else {
             legacyMap
         }
@@ -443,9 +443,10 @@ struct RootView: View {
     }
 
     @available(iOS 17, *)
-    private var modernMap: some View {
+    private func modernMap(topInset: CGFloat) -> some View {
         ModernMapView(model: model, follow: follow, cameras: visibleCameras, selectedCameraID: $selectedCameraID,
                       baseStyle: mapStyle, isDark: isMapDark, traveledLine: traveledLine,
+                      topInset: topInset,
                       onRegionChange: { region in
                           visibleRegion = region
                           model.requestRoadSnapping(near: GeoPoint(lat: region.center.latitude, lon: region.center.longitude))

@@ -14,22 +14,35 @@ struct ModernMapView: View {
     let isDark: Bool
     /// 導航中已經走過的路段，灰色蓋在藍線上。
     let traveledLine: MKPolyline?
+    /// 狀態列高度：地圖畫到螢幕最上緣，指南針和比例尺要自己避開。
+    let topInset: CGFloat
     let onRegionChange: (MKCoordinateRegion) -> Void
     let onUserInteraction: () -> Void
     @State private var selectedFeature: MapFeature?
     @State private var touchLocation: CGPoint?
+    @Namespace private var mapScope
 
     var body: some View {
         MapReader { proxy in
-            Map(position: $follow.position, selection: $selectedFeature) {
+            Map(position: $follow.position, selection: $selectedFeature, scope: mapScope) {
                 content
             }
             .mapStyle(mapStyle)
-            .environment(\.colorScheme, isDark ? .dark : .light)
-            .mapControls {
-                MapCompass()
-                MapScaleView()
+            // 目前位置的圓點跟著 tint，不設定會變成 App 的強調色（黃色），在淺色地圖上看不清楚
+            .tint(.blue)
+            // 內建位置會疊到狀態列的電池，改成自己擺放
+            .mapControls {}
+            .overlay(alignment: .top) {
+                HStack(alignment: .top) {
+                    MapScaleView(scope: mapScope)
+                    Spacer()
+                    MapCompass(scope: mapScope)
+                }
+                .padding(.horizontal, 12)
+                .padding(.top, topInset + 8)
             }
+            .mapScope(mapScope)
+            .environment(\.colorScheme, isDark ? .dark : .light)
             .mapFeatureSelectionDisabled { _ in !model.canSelectMapPlace }
             .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
                 .onChanged { value in
