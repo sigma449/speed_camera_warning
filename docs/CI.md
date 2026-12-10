@@ -263,7 +263,7 @@ H5（使用者 2026-11-16 決定）讓闖紅燈也走兩段；RouteProbe 的相�
 
 | 命令或條件 | 現在的行為／與原本的差異 |
 |---|---|
-| `timeout-minutes`／env | 一般 job 45、主步驟 35 分鐘；iOS15 為 60／50，留收證據時間。task／label／SHA／manifest／情境／mode／cases／runs／acceptance 明確傳入 |
+| `timeout-minutes`／env | `_macos.yml` 各工作共用 job 90、主步驟 75 分鐘，留收證據時間；同一組截圖依機器快慢可差 20 分鐘，`all` 約 50 分鐘。task／label／SHA／manifest／情境／mode／cases／runs／acceptance 明確傳入 |
 | checkout `ref: github.sha` | 每台 runner 固定同個 commit；不再各自讀可能移動的 branch |
 | `setup-python` | 明確 Python 3.12，不依 runner 預設版本 |
 | download `ci-data` 的 `if` | iOS／IPA／replay 才取同輪包；stress、plan、compare 不抓資料 |
