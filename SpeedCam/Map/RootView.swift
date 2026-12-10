@@ -201,6 +201,13 @@ struct RootView: View {
         .task(id: model.preview?.key) {
             await runPreviewTimer()
         }
+        .task {
+            // 沒在巡航、畫面一直開著時，日出日落也要換地圖深淺
+            while !Task.isCancelled {
+                model.updateDaylight()
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+            }
+        }
     }
 
     private func mapPlaceCard(_ place: MapPlaceSelection.Place) -> some View {

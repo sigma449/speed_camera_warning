@@ -383,7 +383,7 @@ final class AppModel: ObservableObject {
     }
 
     /// 還沒有定位時用臺灣中部；本島各地日出日落只差幾分鐘。
-    private func updateDaylight() {
+    func updateDaylight() {
         let day = Daylight.isDay(at: Date(), point: lastFix?.point ?? GeoPoint(lat: 23.97, lon: 120.97))
         if day != isDaylight { isDaylight = day }
     }
@@ -422,7 +422,6 @@ final class AppModel: ObservableObject {
         guard isCruising else { return }
         if !demoMode { location.restartIfNeeded() }
         restartLiveActivityIfNeeded()
-        updateDaylight()
         // 隧道裡沒有定位：照相提醒、區間倒數和語音都依時間繼續
         let now = Date()
         quickCameraCapture.expireConfirmation(at: now)
@@ -519,7 +518,8 @@ final class AppModel: ObservableObject {
     }
 
     private func recordRide(_ fix: VehicleFix) {
-        guard rideStart != nil, let point = RidePoint(fix: fix) else { return }
+        // 按「記錄」之前的快取定位不算這一趟
+        guard let rideStart, fix.timestamp >= rideStart, let point = RidePoint(fix: fix) else { return }
         rideRecorder.add(point) { [weak self] error in
             guard let self, self.rideStart != nil else { return }
             self.rideStart = nil

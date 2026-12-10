@@ -61,10 +61,13 @@ final class RideLogTests: XCTestCase {
         XCTAssertNil(summary(sparse).maxAccelerationG)
     }
 
-    func testSingleSpeedSpikeIsNotTopSpeed() {
+    func testSingleSpeedSpikeIsNotTopSpeedOrG() throws {
         var points = track(Array(repeating: (15, 0), count: 20))
         points[10].speedMps = 60
-        XCTAssertEqual(summary(points).maxSpeedKmh, 54, accuracy: 0.01)
+        let s = summary(points)
+        XCTAssertEqual(s.maxSpeedKmh, 54, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(s.maxAccelerationG), 0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(s.maxBrakingG), 0, accuracy: 0.001)
     }
 
     func testDriftWhileStoppedAddsNoDistance() {
@@ -77,6 +80,26 @@ final class RideLogTests: XCTestCase {
         XCTAssertEqual(s.distanceMeters, 0)
         XCTAssertEqual(s.movingSeconds, 0)
         XCTAssertNil(s.averageMovingSpeedKmh)
+    }
+
+    func testDriftAfterSignalLossWhileStoppedIsIgnored() {
+        func stopped(_ point: GeoPoint, _ t: TimeInterval) -> RidePoint {
+            RidePoint(time: t0.addingTimeInterval(t), point: point, accuracy: 10, speedMps: 0, course: nil)
+        }
+        let drifted = summary([stopped(origin, 0), stopped(GeoMath.destination(from: origin, bearing: 0, distance: 50), 10)])
+        XCTAssertEqual(drifted.distanceMeters, 0)
+        XCTAssertEqual(drifted.movingSeconds, 0)
+        // 失聯前後剛好都停著，但真的移動了 600 公尺
+        let moved = summary([stopped(origin, 0), stopped(GeoMath.destination(from: origin, bearing: 0, distance: 600), 60)])
+        XCTAssertEqual(moved.distanceMeters, 600, accuracy: 1)
+        XCTAssertEqual(moved.movingSeconds, 60, accuracy: 0.01)
+    }
+
+    func testSlowTrafficCountsBothDistanceAndTime() throws {
+        let samples = (0..<201).map { (mps: $0 <= 100 ? 4 / 3.6 : 20.0, course: 0.0) }
+        let s = summary(track(samples))
+        XCTAssertEqual(s.movingSeconds, 200, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(s.averageMovingSpeedKmh), (4 + 72) / 2, accuracy: 0.5)
     }
 
     func testTunnelGapKeepsDistanceAndMovingTime() {

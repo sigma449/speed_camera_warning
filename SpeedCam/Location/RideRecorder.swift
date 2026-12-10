@@ -20,7 +20,9 @@ final class RideRecorder {
     }
 
     let changes = PassthroughSubject<Void, Never>()
-    private let queue = DispatchQueue(label: "tw.speedcammap.rides", qos: .utility)
+    /// 只做寫入：開始／結束會在主執行緒等它，不能和讀清單共用，否則會卡住測速提醒。
+    private let queue = DispatchQueue(label: "tw.speedcammap.rides", qos: .userInitiated)
+    private let reader = DispatchQueue(label: "tw.speedcammap.rides.reader", qos: .utility)
     private let fm = FileManager.default
     private let log = Logger(subsystem: "tw.speedcammap.app", category: "rides")
     private let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
@@ -28,17 +30,21 @@ final class RideRecorder {
     private struct Active {
         let url: URL
         let handle: FileHandle
-        let start: Date
         var statistics: RideStatistics
-        var buffer: [String]
         var count = 0
+        /// 寫檔失敗後不再寫入，等結束或刪除時處理。
+        var failure: Error?
     }
     /// 只在 queue 存取。
     private var active: Active?
 
     func start(at start: Date) throws {
         try queue.sync {
-            guard active == nil else { return }
+            if let current = active {
+                guard current.failure != nil else { return }
+                try? current.handle.close()
+                active = nil
+            }
             let directory = try self.directory()
             let formatter = DateFormatter()
             formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -54,29 +60,28 @@ final class RideRecorder {
             guard fm.createFile(atPath: url.path, contents: nil, attributes: protection) else {
                 throw CocoaError(.fileWriteUnknown)
             }
-            active = Active(url: url, handle: try FileHandle(forWritingTo: url), start: start,
-                            statistics: RideStatistics(start: start), buffer: [RideLog.header])
+            let handle = try FileHandle(forWritingTo: url)
+            try handle.write(contentsOf: Data((RideLog.header + "\n").utf8))
+            active = Active(url: url, handle: handle, statistics: RideStatistics(start: start))
         }
     }
 
     /// 寫檔失敗就停止這趟，已寫入的部分保留；`onFailure` 在主執行緒呼叫。
     func add(_ point: RidePoint, onFailure: @escaping @MainActor (Error) -> Void) {
         queue.async {
-            guard self.active != nil else { return }
-            self.active?.statistics.add(point)
-            self.active?.buffer.append(RideLog.row(point))
-            self.active?.count += 1
-            // 約 5 秒寫一次，App 被系統結束最多少幾秒。
-            guard let active = self.active, active.buffer.count >= 5 else { return }
+            guard var current = self.active, current.failure == nil else { return }
             do {
-                try self.writeBuffer()
+                // 每點直接寫（約每秒 50 位元組），App 被系統結束也不會少掉前面的路線。
+                try current.handle.write(contentsOf: Data((RideLog.row(point) + "\n").utf8))
+                current.statistics.add(point)
+                current.count += 1
             } catch {
                 self.log.error("路線記錄停寫：\(error.localizedDescription, privacy: .private)")
-                try? active.handle.close()
-                self.active = nil
-                self.changed()
+                current.failure = error
                 Task { @MainActor in onFailure(error) }
             }
+            self.active = current
+            if current.failure != nil { self.changed() }
         }
     }
 
@@ -84,18 +89,17 @@ final class RideRecorder {
     func finish(at end: Date) throws -> Outcome? {
         try queue.sync { () throws -> Outcome? in
             guard let current = active else { return nil }
-            defer { changed() }
-            guard current.count > 0 else {
+            // 先存好摘要再清掉 active，讀清單時才不會把剛結束的這趟當成沒有摘要。
+            defer {
                 active = nil
-                try? current.handle.close()
+                changed()
+            }
+            try? current.handle.close()
+            if let failure = current.failure { throw failure }
+            guard current.count > 0 else {
                 try fm.removeItem(at: current.url)
                 return .empty
             }
-            defer {
-                active = nil
-                try? current.handle.close()
-            }
-            try writeBuffer()
             let summary = current.statistics.summary(end: end)
             saveSummary(summary, for: current.url)
             return .saved(RideEntry(url: current.url, summary: summary))
@@ -114,10 +118,11 @@ final class RideRecorder {
 
     /// 新的在前。`unreadable` 是讀不到的趟數，檔案保留不動。
     func list() async throws -> (entries: [RideEntry], unreadable: Int) {
-        try await onQueue {
-            let files = try self.fm.contentsOfDirectory(at: self.directory(), includingPropertiesForKeys: nil)
-                .filter { $0.pathExtension == "csv" && $0.lastPathComponent.hasPrefix("ride-")
-                    && $0.lastPathComponent != self.active?.url.lastPathComponent }
+        try await reading {
+            let all = try self.fm.contentsOfDirectory(at: self.directory(), includingPropertiesForKeys: nil)
+            let recording = self.queue.sync { self.active.flatMap { $0.failure == nil ? $0.url.lastPathComponent : nil } }
+            let files = all.filter { $0.pathExtension == "csv" && $0.lastPathComponent.hasPrefix("ride-")
+                && $0.lastPathComponent != recording }
             var entries: [RideEntry] = []
             var unreadable = 0
             for url in files {
@@ -133,11 +138,11 @@ final class RideRecorder {
     }
 
     func points(of entry: RideEntry) async throws -> [RidePoint] {
-        try await onQueue { RideLog.points(from: try String(contentsOf: entry.url, encoding: .utf8)) }
+        try await reading { RideLog.points(from: try String(contentsOf: entry.url, encoding: .utf8)) }
     }
 
     func delete(_ entry: RideEntry) async throws {
-        try await onQueue {
+        try await reading {
             defer { self.changed() }
             try self.fm.removeItem(at: entry.url)
             let summary = self.summaryURL(entry.url)
@@ -145,23 +150,21 @@ final class RideRecorder {
         }
     }
 
-    // MARK: 以下只在 queue 執行
+    // MARK: 檔案
 
+    /// 排除在 iCloud／電腦備份之外：畫面上寫明路線只存在這支手機。
     private func directory() throws -> URL {
-        let url = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        var url = try fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
             .appendingPathComponent("Rides", isDirectory: true)
         try fm.createDirectory(at: url, withIntermediateDirectories: true, attributes: protection)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try url.setResourceValues(values)
         return url
     }
 
     private func summaryURL(_ csv: URL) -> URL {
         csv.deletingPathExtension().appendingPathExtension("json")
-    }
-
-    private func writeBuffer() throws {
-        guard let current = active, !current.buffer.isEmpty else { return }
-        try current.handle.write(contentsOf: Data((current.buffer.joined(separator: "\n") + "\n").utf8))
-        active?.buffer.removeAll(keepingCapacity: true)
     }
 
     /// 摘要存不進去不影響路線本身，下次看清單會再補算。
@@ -200,9 +203,9 @@ final class RideRecorder {
         DispatchQueue.main.async { self.changes.send() }
     }
 
-    private func onQueue<T>(_ operation: @escaping () throws -> T) async throws -> T {
+    private func reading<T>(_ operation: @escaping () throws -> T) async throws -> T {
         try await withCheckedThrowingContinuation { continuation in
-            queue.async { continuation.resume(with: Result { try operation() }) }
+            reader.async { continuation.resume(with: Result { try operation() }) }
         }
     }
 }

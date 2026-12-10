@@ -101,14 +101,17 @@ public struct RideSummary: Codable, Equatable, Sendable {
 /// 逐點累計一趟的統計。
 ///
 /// G 值不用加速度計：機車震動大，手機放口袋時方向也不固定。改由車速變化（加速、煞車）和
-/// 車速 × 轉向速度（過彎）推算，和手機怎麼擺無關。2026-12-05～06 兩支手機同趟核對，煞車與過彎最大值相差約 0.1 G 以內；
+/// 車速 × 轉向速度（過彎）推算，和手機怎麼擺無關。2026-12-05～06 兩支手機同趟核對，加速、煞車、過彎最大值都相差 0.1 G 以內；
 /// 取約 3 秒平均可濾掉 GPS 單點跳動，代價是瞬間急煞會偏低。
 public struct RideStatistics: Sendable {
     /// 定位約每秒一筆；相鄰超過這個間隔就當作中斷（隧道等）。
     private static let maximumInterval: TimeInterval = 2.6
-    private static let movingMps = SpeedUnit.mps(fromKmh: 5)
+    /// 兩點都低於這個車速當作停著，距離和行進時間都不算。
+    private static let movingMps = 1.0
     private static let corneringMps = SpeedUnit.mps(fromKmh: 20)
     private static let maximumAccuracyForG = 20.0
+    /// 一秒內車速變化超過這個 G 值不是真的加減速，是 GPS 跳動。
+    private static let implausibleG = 1.2
     private static let standardGravity = 9.80665
 
     private let start: Date
@@ -132,10 +135,17 @@ public struct RideStatistics: Sendable {
         guard interval > 0 else { return }
         let step = GeoMath.distance(last.point, point.point)
         let continuous = interval <= Self.maximumInterval
-        // 停等時定位會漂移，兩點都幾乎不動就不算距離；隧道出來後補上直線距離。
-        if max(last.speedMps, point.speedMps) >= 1 || !continuous { distance += step }
-        if continuous ? max(last.speedMps, point.speedMps) >= Self.movingMps : step / interval >= Self.movingMps {
-            moving += interval
+        let rolling = max(last.speedMps, point.speedMps) >= Self.movingMps
+        if continuous {
+            // 停等時定位會漂移，兩點都幾乎不動就不算。
+            if rolling {
+                distance += step
+                moving += interval
+            }
+        } else if rolling || step > max(100, last.accuracy + point.accuracy) {
+            // 隧道等失聯後補上直線距離；前後都停著、只差幾十公尺是漂移。
+            distance += step
+            if step / interval >= Self.movingMps { moving += interval }
         }
         // 最高車速要有相鄰的點佐證，避免單點跳動。
         if continuous, abs(point.speedMps - last.speedMps) <= SpeedUnit.mps(fromKmh: 15) {
@@ -149,13 +159,18 @@ public struct RideStatistics: Sendable {
     private mutating func addForces(_ a: RidePoint, _ m: RidePoint, _ b: RidePoint) {
         let interval = b.time.timeIntervalSince(a.time)
         guard interval > 1.5, interval < Self.maximumInterval,
-              max(a.accuracy, m.accuracy, b.accuracy) <= Self.maximumAccuracyForG else { return }
+              max(a.accuracy, m.accuracy, b.accuracy) <= Self.maximumAccuracyForG,
+              Self.isPlausible(a, m), Self.isPlausible(m, b) else { return }
         longitudinal.add((b.speedMps - a.speedMps) / interval / Self.standardGravity, at: m.time)
         // 低速時 GPS 的行進方向不準，不算過彎。
         guard min(a.speedMps, m.speedMps, b.speedMps) > Self.corneringMps,
               let from = a.course, m.course != nil, let to = b.course else { return }
         let turn = GeoMath.normalize(to - from + 180) - 180
         lateral.add(m.speedMps * GeoMath.rad(turn) / interval / Self.standardGravity, at: m.time)
+    }
+
+    private static func isPlausible(_ a: RidePoint, _ b: RidePoint) -> Bool {
+        abs(b.speedMps - a.speedMps) <= implausibleG * standardGravity * b.time.timeIntervalSince(a.time)
     }
 
     public func summary(end: Date) -> RideSummary {
