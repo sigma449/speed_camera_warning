@@ -89,13 +89,13 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - **行車紀錄（2026-12-01 使用者同意）**：設定「行車紀錄」預設關；開啟後每趟巡航寫 Application Support `TripLogs/trip-*.csv`（Core `TripLog` 九欄：fix／section／camera／note，事件精簡不含 path），檔案保護 completeUntilFirstUserAuthentication、不備份，最多 10 趟／100 MB；只在使用者按分享時離開手機，恢復預設值不動。
   **氣壓第0步（2026-12-02）**：同檔加 `baro`（CMAltimeter 相對高度／kPa）、iOS15+ `alt`（絕對高度／acc／prec），`BarometerRecorder` 隨紀錄開關／巡航起停；開關時先問「動作與健身」（`NSMotionUsageDescription`），拒絕／無氣壓計只記 note。**僅收資料、不影響任何提醒**；高架判斷待實車匝道資料分析後再談。
   iOS 27 的 `CMAbsoluteAltitudeData.timestamp` 實測是2001起算（舊版寫成2052年），比開機秒數大一天以上改用 reference date；舊檔分析用前一列時間。
-  **12/5–6 重機雙機實測（iPhone 7 手機架＋12 Pro 口袋，5 檔，分析在 `build\stage-baro`、未進 repo）**：建國高架、水源快速、市民高架等上下匝道看得到（約 ±6～17 m／200～700 m），兩機同段差中位數約 1 m；但**迎風造成假高度**：88 次停車 84 次停下後高度掉，約 −14～16 m ×（車速/100）²，和匝道同量級，兩機同受影響。高架判斷須先做車速補償＋路形比對，單一常數補償反讓兩機差變大，未定案。
+  **12/5–6 重機雙機實測（iPhone 7＋12 Pro 共 5 檔，一支手機架、一支口袋；哪支在哪裡是推測、未向使用者確認，分析在 `build\stage-baro`、未進 repo）**：建國高架、水源快速、市民高架等上下匝道看得到（約 ±6～17 m／200～700 m），兩機同段差中位數約 1 m；但**迎風造成假高度**：73 次停車有 69 次停下後高度掉（同趟兩機不獨立；2026-12-10 更正，原寫 84／88 是算錯），擬合約 −13～−17 m ×（車速/100）²，80 km/h 以上約 10～17 m、和匝道同量級；40～60 km/h 12/5 約 4～5 m、12/6 幾乎為 0，兩天不一致。高架判斷須先做車速補償＋路形比對，單一常數補償反讓兩機差變大，未定案。
 - **地圖選點（第二階段 B）**：17+ `MapFeature`、16 MKMapView的 `selectableMapFeatures`，全版長按任意點、15僅長按。先卡片名稱／地址／原座標，主動作「開始導航」外觀不變、另有中性次要「新增照相點」；按開始導航才進3秒地點／10秒路線預覽，不直導航。導航／預覽禁選點，相機仍詳情、預覽藏相機；開卡停跟隨／自動回中心、藏底部／回中心，只一主動作。反查失敗提示＋log、仍用原座標；取消／改選使舊結果失效。POI／長按／相機分流／清晰度須iOS操作看圖。
 - **區間在地圖上順著路形畫**：里程牌產 `path`（[[緯度, 經度], ...]），Douglas–Peucker 簡化 6 m；`SpeedSection.displayPath` 畫、無 path 用直線，同段雙向只畫一次。`SectionPathSnapper` 以 Apple 貼路：先起終點一次規劃，長度 0.85～1.2 倍／偏路形 ≤200 m 才採，否則每 1.2 km 分段。
   Application Support的 `snappedSectionPaths.v2.json` 按方向別 `section.id`＋有序精確端點簽章驗，端點變重算、不讀v1／跨 `groupID`。每向一次、間隔1.5秒、近中心優先；同步核心不重設倒數。Apple 明確找不到路才記失敗7天；沒網路／伺服器／持續限流不寫快取，10分鐘後重排。背景估長按ID就地套用、保留active／原起時／預告／超速節流／重入及完成冷卻，不覆新路形，長度未變也不重設。
 - **回到目前位置按鈕**：右下 `MapFollowController` 依 `MapFollowCamera.distance` 車速縮放，預設行向朝上；跟隨再按依序行向→北方→3D、記住選擇。巡航 App 自算 MapCamera，無定位用 `.userLocation` 系統跟隨。
 - **地圖對照（第二階段 B／E，僅內部用途）**：`MapAppearance` 的 `current` 純藍／`whiteCasing` 白框／`darkCasing` 黑框及 `current`／`muted` 底圖僅啟動參數、不持久化；藍線 7 pt、預覽 8 pt／0.85、外描 3 pt，新舊橘區間線皆在導航線下。muted 限 MKMapView iOS 16+，15 原底圖；3D 選擇／55°／高度不改。使用者 2026-11-13 不採新路線描邊，維持純藍線。
-- **地圖樣式（2026-12-07 使用者要求接近 Google 導航、凸顯道路）**：設定「地圖樣式」（`MapBaseStyle`，`AppPreferences.mapBaseStyleKey`）即時生效、恢復預設值不動：預設 `roads`：17+ `elevation: .flat`、16 `elevationStyle = .flat`＋`showsBuildings=false`、15 `showsBuildings=false`，地標只留加油站／停車場／充電站；**CI 看圖：16／17+ 建物（2D 輪廓、3D 立體）仍在，只有 15 真的沒建物**；CI 模擬器是深色外觀，`dark` 與 `roads` 截圖相同，淺色需實機看；`dark` 同上＋地圖強制深色；`apple` 原標準地圖全地標。MapKit 不能改道路顏色。`-mapStyle` 只暫時覆寫。
+- **地圖樣式（2026-12-07 使用者要求接近 Google 導航、凸顯道路）**：設定「地圖樣式」（`MapBaseStyle`，`AppPreferences.mapBaseStyleKey`）即時生效、恢復預設值不動。**2026-12-10 使用者：三種都不清楚、要淺色**，原因是 `SpeedCamApp` 的 `.preferredColorScheme(.dark)` 讓地圖一律深色；現在地圖自己決定深淺（App 其他畫面仍深色）：預設 `auto` 依 Core `Daylight` 太陽高度白天淺色／日落後深色，`roads`＝一律淺色、`dark`＝一律深色、`apple`＝全部地標且深淺同自動。淺色時狀態列（白字）下墊黑色漸層、照相點方向三角形加深色邊。前三種：17+ `elevation: .flat`、16 `elevationStyle = .flat`＋`showsBuildings=false`、15 `showsBuildings=false`，地標只留加油站／停車場／充電站；**CI 看圖：iOS 26 新舊地圖的建物（2D 輪廓、3D 立體）仍在**，15 的截圖沒看到建物（只一張、無對照）。MapKit 不能改道路顏色。`-mapStyle` 只暫時覆寫；CI 截圖一律附 `-mapStyle roads`，避免自動模式隨時間變深淺。
   **導航走過的路段灰色**：`RouteTrail` 依 `總長－剩餘距離` 切同一條折線，App 每前進 10 m 換一次灰線（`systemGray`、與藍線同寬、疊在藍線上）；偏離路線保留舊灰線、新路線重算，預覽不畫。
 - **自動回到中心**：`AutoRecenterPolicy`：滑走後精度 ≤30 m、車速 ≥15 km/h 持續 5 秒，且 10 秒沒碰地圖才回中心。地下無 GPS 通常不觸發，地面／高架捷運、台鐵、高鐵無法分辨（iOS 也算汽車）；TDX 軌道線形留待之後。
 - **高架／平面標示**：地址 `level`：「高架」→elevated，「高架下／平面」→surface，高架相機 350 m 內未標者→surface；語音「高架測速照相／平面測速照相」、橫幅／詳情標籤。CMAltimeter 高度變化排除另一層留待之後。
@@ -140,7 +140,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - `-mapCenter 緯度,經度 -mapSpan 度數` 範圍；`-previewTo 緯度,經度,名稱` 預覽；`-selectPlace 緯度,經度,名稱` 正式選點反查、不預覽，與previewTo並用則預覽優先。
 - `-routeLineStyle current|whiteCasing|darkCasing -mapEmphasis current|muted` 內部樣式不存。
 - `-routeStyleDemo -routeComparison preview|navigation2D|navigation3D` 固定師大至河岸示意，非可駛路線，不搜尋／規劃／貼齊／巡航；中心25.0165,121.5310朝南，預覽5,000 m／0°、2D導航以灰藍分界點為中心1,500 m／0°、3D導航3,800 m／55°（導航兩種畫灰色已走段到離鏡頭中心最近處），預設preview、新舊各3×2、15有備案；不改一般預覽倒數。
-- `-mapStyle roads|dark|apple` 底圖樣式暫時覆寫不存；styles 截圖 41／42 為三樣式×2D／3D×新舊地圖，15 拍 roads／dark 2D。
+- `-mapStyle auto|roads|dark|apple` 底圖樣式暫時覆寫不存；styles 截圖 41／42 為三樣式×2D／3D×新舊地圖，15 拍 roads／dark 2D。
 
 ## 建置與測試
 
@@ -204,7 +204,7 @@ gh workflow run build-ipa.yml --repo sigma449/speed_camera_warning --ref copilot
 
 `9b3ccd9`已push，完整驗收 run 46827592065 全過（iOS26／15、三組replay、IPA）；本機Python 836通過。2026-12-03 經使用者同意以 PR #3 合併到 main（`39413cd`）；分支未併回 main，只差 main 的每週資料 `cameras.json`。
 2026-12-07 `e066470`（滑掉＝停巡航）完整驗收 run 47744094920 全過、IPA 已給使用者；CI iOS26 log 有 13 次「背景啟動：不自動巡航」、15 為 0，正常啟動截圖仍自動巡航。待使用者實機重測：滑掉後只剩一個紀錄檔、定位箭頭幾秒內消失、卡片是否收掉。
-2026-12-07 `81e681c`（走過路段灰色、地圖樣式設定、語音跟媒體音量、iOS27絕對高度時間）完整驗收 run 47778114538 全過（screenshots=all），IPA 已給使用者；灰線在新舊地圖 3D 看圖確認；之後修設定說明（16+建物仍在）與 2D 對照鏡頭置中。待使用者實機：淺色／深色樣式觀感、媒體音量 0 時語音是否靜音、CarPlay 語音。記錄按鈕（路徑／最高速／時間／G 值）使用者說晚點討論。
+2026-12-07 `81e681c`（走過路段灰色、地圖樣式設定、語音跟媒體音量、iOS27絕對高度時間）完整驗收 run 47778114538 全過（screenshots=all），IPA 已給使用者；灰線只在 iOS26 模擬器的新舊地圖 3D 看圖確認（15 與 2D 當時沒拍到路線）；之後修設定說明（16+建物仍在）與 2D 對照鏡頭置中。待使用者實機：淺色／深色樣式觀感、媒體音量 0 時語音是否靜音、CarPlay 語音。記錄按鈕（路徑／最高速／時間／G 值）使用者說晚點討論。
 使用者 11 月下旬實車：大部分正常，剩照相點位正確性與北宜區間起終點太慢（`9030bcb` 改門架越線、待再測）；下列項目未逐項回報，不宣稱已通過。氣壓高架判斷只到第0步收資料，待使用者上下匝道的行車紀錄。
 
 **待實機**：鎖屏／停巡航／滑掉分開看2分鐘過期／定位箭頭；全版選點／反查／相機分流／預覽／VoiceOver；iPhone7背景定位／語音／流暢度、主力跟隨動畫、7與12 Pro提示差；車種／重規劃、提醒時機／方向／近距、隧道GPS／北宜進出、台64晚150 m；CarPlay位置／尺寸／更新／非Dashboard通知與音訊（App未求通知權限、Apple未明說必要性）。

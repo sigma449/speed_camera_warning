@@ -21,40 +21,52 @@ enum RouteLineStyle: String {
     static let traveledColor = UIColor.systemGray
 }
 
-/// 底圖樣式。使用者在設定「地圖樣式」裡選；`-mapStyle roads|dark|apple` 只暫時覆寫（CI 比對用，不儲存）。
+/// 底圖樣式。使用者在設定「地圖樣式」裡選；`-mapStyle auto|roads|dark|apple` 只暫時覆寫（CI 比對用，不儲存）。
 /// 2026-12-07 使用者要求接近 Google 導航：凸顯道路本身，不要讓建築和地標搶眼。
-/// MapKit 不能改道路顏色，只能關掉 3D 建物／地形、減少地標，深色版則加大道路和背景的對比。
+/// 2026-12-10 使用者：三種樣式都不清楚、要淺色。原因是整個 App 固定深色，地圖跟著變深；
+/// 現在地圖自己決定深淺，橫幅和按鈕維持深色。MapKit 不能改道路顏色，只能選深淺、減少地標。
 enum MapBaseStyle: String, CaseIterable, Identifiable {
-    /// 道路優先：平面地圖，只留加油站、停車場、充電站。
+    /// 道路優先，白天淺色、晚上深色。
+    case auto
+    /// 道路優先、一律淺色（原始值沿用第一版的「道路優先」）。
     case roads
-    /// 道路優先＋深色底圖。
+    /// 道路優先、一律深色。
     case dark
-    /// Apple 原本的標準地圖：全部地標、3D 建物。
+    /// Apple 原本的標準地圖：全部地標，白天淺色、晚上深色。
     case apple
 
-    static let defaultStyle: MapBaseStyle = .roads
+    static let defaultStyle: MapBaseStyle = .auto
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .roads: return "道路優先"
-        case .dark: return "道路優先（深色）"
+        case .auto: return "自動"
+        case .roads: return "淺色"
+        case .dark: return "深色"
         case .apple: return "Apple 原樣"
         }
     }
 
     var detail: String {
         switch self {
-        case .roads: return "只留加油站、停車場和充電站，道路比較清楚"
-        case .dark: return "同上，底圖改深色，道路和背景對比最大"
-        case .apple: return "Apple 的標準地圖，顯示全部地標和 3D 建物"
+        case .auto: return "白天用淺色，日落後改深色"
+        case .roads: return "一律淺色，大太陽下比較清楚"
+        case .dark: return "一律深色，晚上比較不刺眼"
+        case .apple: return "顯示全部店家和景點，深淺同「自動」"
         }
     }
 
     /// 道路優先要隱藏大部分地標、改平面；Apple 原樣不動。
     var focusesOnRoads: Bool { self != .apple }
-    var forcesDark: Bool { self == .dark }
+
+    func isDark(daylight: Bool) -> Bool {
+        switch self {
+        case .roads: return false
+        case .dark: return true
+        case .auto, .apple: return !daylight
+        }
+    }
 
     /// 騎車、開車用得到的地標，其餘都隱藏。
     static let keptPlaceCategories: [MKPointOfInterestCategory] = [.gasStation, .parking, .evCharger]

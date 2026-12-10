@@ -28,6 +28,8 @@ final class AppModel: ObservableObject {
     }
 
     @Published private(set) var isCruising = false
+    /// 目前是不是白天：地圖樣式「自動」用來決定深淺。
+    @Published private(set) var isDaylight = true
     @Published private(set) var tripLogEnabled = false
     let tripRecorder = TripRecorder()
     private let barometer = BarometerRecorder()
@@ -328,6 +330,7 @@ final class AppModel: ObservableObject {
     func onAppear() {
         guard !didAppear else { return }
         didAppear = true
+        updateDaylight()
         guard !showGallery else { return }
         if demoMode {
             startDemo()
@@ -359,6 +362,7 @@ final class AppModel: ObservableObject {
     }
 
     func sceneBecameActive() {
+        updateDaylight()
         guard !showGallery else { return }
         if autoStartPending {
             autoStartPending = false
@@ -371,6 +375,12 @@ final class AppModel: ObservableObject {
         }
         if isCruising && !demoMode { location.restartIfNeeded() }
         restartLiveActivityIfNeeded()
+    }
+
+    /// 還沒有定位時用臺灣中部；本島各地日出日落只差幾分鐘。
+    private func updateDaylight() {
+        let day = Daylight.isDay(at: Date(), point: lastFix?.point ?? GeoPoint(lat: 23.97, lon: 120.97))
+        if day != isDaylight { isDaylight = day }
     }
 
     /// Live Activity 最長 8 小時，而且只能在前景開始；剛開 App 時太早要求也可能被系統拒絕。
@@ -407,6 +417,7 @@ final class AppModel: ObservableObject {
         guard isCruising else { return }
         if !demoMode { location.restartIfNeeded() }
         restartLiveActivityIfNeeded()
+        updateDaylight()
         // 隧道裡沒有定位：照相提醒、區間倒數和語音都依時間繼續
         let now = Date()
         quickCameraCapture.expireConfirmation(at: now)

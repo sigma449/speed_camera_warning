@@ -60,7 +60,8 @@ launch_app() {
   xcrun simctl terminate "${UDID}" "${BUNDLE_ID}" 2>/dev/null || true
   sleep 1
   local result
-  result=$(xcrun simctl launch --terminate-running-process "${UDID}" "${BUNDLE_ID}" "$@")
+  # 地圖樣式預設「自動」會看時間切換深淺；截圖固定淺色才能互相比較（App 取第一個 -mapStyle，各步驟可另外指定）。
+  result=$(xcrun simctl launch --terminate-running-process "${UDID}" "${BUNDLE_ID}" "$@" -mapStyle roads)
   echo "${result}"
   APP_PID="${result##*: }"
   if [[ ! "${APP_PID}" =~ ^[0-9]+$ ]]; then

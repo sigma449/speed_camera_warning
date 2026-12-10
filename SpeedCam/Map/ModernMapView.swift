@@ -10,13 +10,14 @@ struct ModernMapView: View {
     let cameras: [Camera]
     @Binding var selectedCameraID: String?
     let baseStyle: MapBaseStyle
+    /// 底圖深淺由地圖樣式決定，不跟著整個 App 的深色外觀。
+    let isDark: Bool
     /// 導航中已經走過的路段，灰色蓋在藍線上。
     let traveledLine: MKPolyline?
     let onRegionChange: (MKCoordinateRegion) -> Void
     let onUserInteraction: () -> Void
     @State private var selectedFeature: MapFeature?
     @State private var touchLocation: CGPoint?
-    @Environment(\.colorScheme) private var systemColorScheme
 
     var body: some View {
         MapReader { proxy in
@@ -24,7 +25,7 @@ struct ModernMapView: View {
                 content
             }
             .mapStyle(mapStyle)
-            .environment(\.colorScheme, baseStyle.forcesDark ? .dark : systemColorScheme)
+            .environment(\.colorScheme, isDark ? .dark : .light)
             .mapControls {
                 MapCompass()
                 MapScaleView()

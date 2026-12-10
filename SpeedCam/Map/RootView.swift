@@ -30,6 +30,17 @@ struct RootView: View {
                 map
                     .ignoresSafeArea()
 
+                if !isMapDark {
+                    // App 固定深色外觀，狀態列是白字；淺色地圖上要墊暗才看得到時間和電量。
+                    LinearGradient(colors: [.black.opacity(0.6), .black.opacity(0.35), .clear],
+                                   startPoint: .top, endPoint: .bottom)
+                        .frame(height: viewport.safeAreaInsets.top + 12)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .ignoresSafeArea()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+
                 VStack(spacing: 8) {
                     TopAlertBanners(progress: model.routeProgress, destination: model.destinationName,
                                     section: model.sectionStatus, target: model.bannerTarget,
@@ -364,6 +375,7 @@ struct RootView: View {
                       traveledLine: traveledLine,
                       appearance: model.mapAppearance,
                       baseStyle: mapStyle,
+                      isDark: isMapDark,
                       canSelectPlace: model.canSelectMapPlace,
                       pin: legacyPin,
                       sections: model.sectionOverlays,
@@ -397,6 +409,7 @@ struct RootView: View {
 
     /// 目前使用的底圖樣式：設定值，CI 可用 `-mapStyle` 暫時覆寫。
     private var mapStyle: MapBaseStyle { MapBaseStyle.resolved(stored: storedMapStyle) }
+    private var isMapDark: Bool { mapStyle.isDark(daylight: model.isDaylight) }
 
     /// 導航中已經走過的路段（灰色）；預覽路線不畫。
     private var traveledLine: MKPolyline? {
@@ -424,7 +437,7 @@ struct RootView: View {
     @available(iOS 17, *)
     private var modernMap: some View {
         ModernMapView(model: model, follow: follow, cameras: visibleCameras, selectedCameraID: $selectedCameraID,
-                      baseStyle: mapStyle, traveledLine: traveledLine,
+                      baseStyle: mapStyle, isDark: isMapDark, traveledLine: traveledLine,
                       onRegionChange: { region in
                           visibleRegion = region
                           model.requestRoadSnapping(near: GeoPoint(lat: region.center.latitude, lon: region.center.longitude))
@@ -459,6 +472,8 @@ struct CameraMarker: View {
                 Image(systemName: "arrowtriangle.up.fill")
                     .font(.system(size: 9))
                     .foregroundStyle(.white)
+                    // 淺色地圖上白色三角形要有深色邊才看得到
+                    .shadow(color: .black.opacity(0.9), radius: 1)
                     .offset(y: highlighted ? -25 : -20)
                     .rotationEffect(.degrees(heading))
             }

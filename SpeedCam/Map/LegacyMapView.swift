@@ -27,6 +27,8 @@ struct LegacyMapView: UIViewRepresentable {
     let traveledLine: MKPolyline?
     let appearance: MapAppearance
     let baseStyle: MapBaseStyle
+    /// 底圖深淺由地圖樣式決定，不跟著整個 App 的深色外觀。
+    let isDark: Bool
     let canSelectPlace: Bool
     let pin: Pin?
     let sections: [SpeedSection]
@@ -49,6 +51,7 @@ struct LegacyMapView: UIViewRepresentable {
         map.showsScale = true
         Self.apply(baseStyle, emphasis: appearance.emphasis, to: map, switching: false)
         context.coordinator.appliedStyle = baseStyle
+        map.overrideUserInterfaceStyle = isDark ? .dark : .light
         // 目前位置的圓點跟著 tintColor，不設定的話會變成 App 的強調色（黃色），和照相點的黃色混淆
         map.tintColor = .systemBlue
         context.coordinator.attachGestures(to: map)
@@ -61,17 +64,18 @@ struct LegacyMapView: UIViewRepresentable {
             Self.apply(baseStyle, emphasis: appearance.emphasis, to: map, switching: true)
             context.coordinator.appliedStyle = baseStyle
         }
+        let interfaceStyle: UIUserInterfaceStyle = isDark ? .dark : .light
+        if map.overrideUserInterfaceStyle != interfaceStyle { map.overrideUserInterfaceStyle = interfaceStyle }
         context.coordinator.sync(map)
     }
 
-    /// 底圖樣式。道路優先：只留少數地標、不畫 3D 建物；深色版另外強制深色外觀。
+    /// 底圖樣式。道路優先：只留少數地標、不畫 3D 建物。深淺另外設定。
     /// iOS 16 起有 overlay 時 `showsBuildings` 不一定有效，平面改靠 `elevationStyle = .flat`。
     private static func apply(_ style: MapBaseStyle, emphasis: MapEmphasis, to map: MKMapView, switching: Bool) {
         let places: MKPointOfInterestFilter = style.focusesOnRoads
             ? MKPointOfInterestFilter(including: MapBaseStyle.keptPlaceCategories) : .includingAll
         map.showsTraffic = true
         map.pointOfInterestFilter = places
-        map.overrideUserInterfaceStyle = style.forcesDark ? .dark : .unspecified
         // Apple 原樣、非淡化時維持 MKMapView 原本的設定；只有從其他樣式切回來才重設成標準設定。
         if #available(iOS 16, *), style.focusesOnRoads || emphasis == .muted || switching {
             let configuration = MKStandardMapConfiguration()
@@ -467,6 +471,8 @@ private enum CameraMarkerImage {
             if let heading = camera.heading, let arrow {
                 cg.translateBy(x: center.x, y: center.y)
                 cg.rotate(by: CGFloat(heading) * .pi / 180)
+                // 淺色地圖上白色三角形要有深色邊才看得到
+                cg.setShadow(offset: .zero, blur: 2, color: UIColor.black.withAlphaComponent(0.9).cgColor)
                 arrow.draw(at: CGPoint(x: -arrow.size.width / 2, y: -arrowOffset - arrow.size.height / 2))
             }
         }
