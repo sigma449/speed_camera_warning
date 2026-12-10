@@ -150,6 +150,16 @@ final class MapFollowController: ObservableObject {
         lastInteraction = Date()
     }
 
+    /// 按指南針：停在目前看的地方轉回北方朝上，並停止跟隨（和自己轉動地圖一樣）。
+    @available(iOS 17, *)
+    func faceNorth(from camera: MapCamera) {
+        userMovedMap()
+        withAnimation(.easeInOut(duration: 0.3)) {
+            position = .camera(MapCamera(centerCoordinate: camera.centerCoordinate, distance: camera.distance,
+                                         heading: 0, pitch: camera.pitch))
+        }
+    }
+
     /// 每次收到定位就呼叫。
     func handle(_ fix: VehicleFix) {
         lastFix = fix

@@ -14,34 +14,25 @@ struct ModernMapView: View {
     let isDark: Bool
     /// 導航中已經走過的路段，灰色蓋在藍線上。
     let traveledLine: MKPolyline?
-    /// 狀態列高度：地圖畫到螢幕最上緣，指南針和比例尺要自己避開。
+    /// 狀態列高度：地圖畫到螢幕最上緣，指南針要自己避開。
     let topInset: CGFloat
     let onRegionChange: (MKCoordinateRegion) -> Void
     let onUserInteraction: () -> Void
     @State private var selectedFeature: MapFeature?
     @State private var touchLocation: CGPoint?
-    @Namespace private var mapScope
+    /// 鏡頭一直在動，只讓指南針自己更新；這裡故意不觀察它，免得每一格都重畫整張地圖。
+    @State private var cameraReading = MapCameraReading()
 
     var body: some View {
         MapReader { proxy in
-            Map(position: $follow.position, selection: $selectedFeature, scope: mapScope) {
+            Map(position: $follow.position, selection: $selectedFeature) {
                 content
             }
             .mapStyle(mapStyle)
             // 目前位置的圓點跟著 tint，不設定會變成 App 的強調色（黃色），在淺色地圖上看不清楚
             .tint(.blue)
-            // 內建位置會疊到狀態列的電池，改成自己擺放
-            .mapControls {}
-            .overlay(alignment: .top) {
-                HStack(alignment: .top) {
-                    MapScaleView(scope: mapScope)
-                    Spacer()
-                    MapCompass(scope: mapScope)
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, topInset + 8)
-            }
-            .mapScope(mapScope)
+            // 內建指南針會疊到狀態列的電池；MapCompass(scope:) 移到外面後 iOS 26 截圖又看不到，所以自己畫
+            .mapControls { MapScaleView() }
             .environment(\.colorScheme, isDark ? .dark : .light)
             .mapFeatureSelectionDisabled { _ in !model.canSelectMapPlace }
             .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
@@ -60,13 +51,24 @@ struct ModernMapView: View {
                 model.selectMapPlace(at: feature.coordinate, name: feature.title)
             }
             .onMapCameraChange(frequency: .onEnd) { context in
+                cameraReading.update(context.camera)
                 onRegionChange(context.region)
             }
-            .onMapCameraChange(frequency: .continuous) { _ in
+            .onMapCameraChange(frequency: .continuous) { context in
+                cameraReading.update(context.camera)
                 if follow.position.positionedByUser { onUserInteraction() }
             }
             .onChange(of: follow.position.positionedByUser) { byUser in
                 if byUser { onUserInteraction() }
+            }
+            .overlay(alignment: .topTrailing) {
+                MapCompassButton(reading: cameraReading) {
+                    guard let camera = cameraReading.camera else { return }
+                    onUserInteraction()
+                    follow.faceNorth(from: camera)
+                }
+                .padding(.trailing, 12)
+                .padding(.top, topInset + 8)
             }
         }
     }
@@ -162,6 +164,46 @@ struct ModernMapView: View {
         }
         if let coordinate = proxy.convert(location, from: .local) {
             model.selectMapPlace(at: coordinate)
+        }
+    }
+}
+
+/// 目前鏡頭的方向。只有整數度數變了才通知，避免鏡頭移動時一直重畫。
+@available(iOS 17, *)
+final class MapCameraReading: ObservableObject {
+    /// 畫面正上方的方位，0（北）到 359。
+    @Published private(set) var heading = 0
+    private(set) var camera: MapCamera?
+
+    func update(_ camera: MapCamera) {
+        guard camera.heading.isFinite else { return }
+        self.camera = camera
+        let degrees = (Int(camera.heading.rounded()) % 360 + 360) % 360
+        if degrees != heading { heading = degrees }
+    }
+}
+
+/// 指南針：地圖不是北方朝上時才出現，按一下轉回北方朝上。
+@available(iOS 17, *)
+private struct MapCompassButton: View {
+    @ObservedObject var reading: MapCameraReading
+    let action: () -> Void
+
+    var body: some View {
+        if reading.heading != 0 {
+            Button(action: action) {
+                VStack(spacing: 1) {
+                    Image(systemName: "arrowtriangle.up.fill").font(.system(size: 10))
+                    Text("北").font(.system(size: 15, weight: .bold))
+                }
+                .foregroundColor(.white)
+                .rotationEffect(.degrees(-Double(reading.heading)))
+                .frame(width: 44, height: 44)
+                .background(Color.black.opacity(0.8), in: Circle())
+                .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("地圖轉回北方朝上")
         }
     }
 }
