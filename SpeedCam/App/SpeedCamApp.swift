@@ -27,6 +27,8 @@ struct SpeedCamApp: App {
                     SavedPlacesGalleryView()
                 } else if model.showGallery, ProcessInfo.processInfo.arguments.contains("-galleryTripLog") {
                     TripLogGalleryView()
+                } else if model.showGallery, ProcessInfo.processInfo.arguments.contains("-galleryRide") {
+                    RideGalleryView()
                 } else if model.showGallery, #available(iOS 17, *) {
                     GalleryRoot()
                 } else {

@@ -212,6 +212,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/saved-places-screenshots.sh"
 capture_saved_places "ios15-19-saved-places"
 source "$(dirname "${BASH_SOURCE[0]}")/trip-log-screenshots.sh"
 capture_trip_log "ios15-20-trip-log"
+source "$(dirname "${BASH_SOURCE[0]}")/ride-screenshots.sh"
+capture_rides "ios15-22-ride"
 fi
 
 xcrun simctl spawn "${UDID}" log show --last 20m --style compact \

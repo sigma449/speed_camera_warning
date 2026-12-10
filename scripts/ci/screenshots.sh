@@ -430,6 +430,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/saved-places-screenshots.sh"
 capture_saved_places "51-saved-places"
 source "$(dirname "${BASH_SOURCE[0]}")/trip-log-screenshots.sh"
 capture_trip_log "52-trip-log"
+source "$(dirname "${BASH_SOURCE[0]}")/ride-screenshots.sh"
+capture_rides "53-ride"
 fi
 
 # App 的紀錄（確認啟動參數、sheet、地圖範圍、區間貼齊、路線選擇有沒有生效）

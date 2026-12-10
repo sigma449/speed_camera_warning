@@ -34,6 +34,11 @@ final class AppModel: ObservableObject {
     let tripRecorder = TripRecorder()
     private let barometer = BarometerRecorder()
     private var tripLogStartsOnNextRecord = false
+    let rideRecorder = RideRecorder()
+    /// 使用者按「記錄」的時間；nil 表示沒有在記錄路線。
+    @Published private(set) var rideStart: Date?
+    /// 剛結束的一趟，主畫面跳出摘要。
+    @Published var finishedRide: RideEntry?
     @Published private(set) var lastFix: VehicleFix?
     @Published private(set) var cameraTarget: CameraTarget?
     @Published private(set) var sectionStatus: SectionStatus?
@@ -470,6 +475,64 @@ final class AppModel: ObservableObject {
         tripRecorder.record(fix: fix, time: time, sections: section?.events ?? [], cameras: camera?.events ?? [])
     }
 
+    // MARK: 路線記錄（使用者按「記錄」）
+
+    /// 定位由巡航提供，沒有在巡航就一起開始。
+    func startRide() {
+        guard !showGallery, !demoMode, rideStart == nil else { return }
+        if !isCruising { startCruise() }
+        guard isCruising else { return }   // 沒有定位權限：startCruise 已跳出說明
+        let now = Date()
+        do {
+            try rideRecorder.start(at: now)
+            rideStart = now
+        } catch {
+            rideFailed("無法開始記錄路線", error)
+        }
+    }
+
+    func finishRide() {
+        guard let entry = saveRide() else { return }
+        finishedRide = entry
+    }
+
+    func discardRide() {
+        guard rideStart != nil else { return }
+        rideStart = nil
+        do { try rideRecorder.discard() }
+        catch { rideFailed("刪除這次路線記錄失敗", error) }
+    }
+
+    private func saveRide() -> RideEntry? {
+        guard rideStart != nil else { return nil }
+        rideStart = nil
+        do {
+            switch try rideRecorder.finish(at: Date()) {
+            case .saved(let entry): return entry
+            case .empty: statusMessage = "這次沒有收到定位，路線記錄沒有存檔。"
+            case nil: break
+            }
+        } catch {
+            rideFailed("路線記錄存檔失敗", error)
+        }
+        return nil
+    }
+
+    private func recordRide(_ fix: VehicleFix) {
+        guard rideStart != nil, let point = RidePoint(fix: fix) else { return }
+        rideRecorder.add(point) { [weak self] error in
+            guard let self, self.rideStart != nil else { return }
+            self.rideStart = nil
+            self.rideFailed("路線記錄已停止，先前的路線保留", error)
+        }
+    }
+
+    private func rideFailed(_ message: String, _ error: Error) {
+        statusMessage = "\(message)：\(error.localizedDescription)"
+        Logger(subsystem: "tw.speedcammap.app", category: "rides")
+            .error("\(message, privacy: .public)：\(error.localizedDescription, privacy: .private)")
+    }
+
     func startCruise() {
         guard !isCruising else { return }
         if demoMode {
@@ -503,6 +566,8 @@ final class AppModel: ObservableObject {
     }
 
     func stopCruise() {
+        // 路線記錄靠巡航的定位，停止巡航就一起存檔。
+        if saveRide() != nil { statusMessage = "路線記錄已存檔，可到設定的「路線記錄」查看。" }
         dismissMapPlace()
         cancelPreview()
         endNavigation(silently: true)
@@ -1056,6 +1121,7 @@ final class AppModel: ObservableObject {
         alertEngine.suppressedCameraIDs = navigation.suppressedCameraIDs(for: routeProgress)
         let cam = fix.isReliable ? alertEngine.process(fix) : nil
         recordTrip(fix: fix, time: fix.timestamp, section: sec, camera: cam)
+        recordRide(fix)
         let modeMatches = navigationVehicleMode == settings.vehicleMode
         // 導航也一樣：誤差幾百公尺的定位會投影到後面的路段，提早念轉彎或誤判偏離；保留上一次的進度。
         let nav = modeMatches && fix.isReliable ? navigation.process(fix) : nil

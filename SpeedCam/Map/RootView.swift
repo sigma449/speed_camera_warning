@@ -99,6 +99,16 @@ struct RootView: View {
             SettingsView()
                 .environmentObject(model)
         }
+        .sheet(item: $model.finishedRide) { entry in
+            AdaptiveNavigationStack {
+                RideDetailScreen(entry: entry, recorder: model.rideRecorder, isDaylight: model.isDaylight)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { model.finishedRide = nil }
+                        }
+                    }
+            }
+        }
         .sheet(item: $cameraEditor) { request in
             UserCameraEditorView(request: request,
                 cameras: model.database.cameras,
@@ -281,37 +291,28 @@ struct RootView: View {
         model.cancelPreview()
     }
 
-    /// 右下角的「回到目前位置」按鈕。跟隨中再按一次會切換顯示方式（行進方向朝上 → 北方朝上 → 3D）。
+    /// 左邊「記錄」路線，右下角「回到目前位置」。跟隨中再按一次會切換顯示方式（行進方向朝上 → 北方朝上 → 3D）。
     private var recenterRow: some View {
-        HStack(spacing: 8) {
-            Spacer()
-            if let toast = follow.toast {
-                Text(toast)
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-                    .transition(.opacity)
-            }
-            VStack(spacing: 8) {
-                if model.canQuickCaptureCamera, selectedCamera == nil, cameraEditor == nil {
-                    QuickCameraButton(isEnabled: model.quickCameraCapture.canCapture(at: Date())) {
-                        cameraAction { try model.captureCurrentCamera() }
-                    }
+        RideControlsRow(rideStart: model.rideStart, toast: follow.toast,
+                        onStart: { model.startRide() }, onFinish: { model.finishRide() },
+                        onDiscard: { model.discardRide() }) {
+            if model.canQuickCaptureCamera, selectedCamera == nil, cameraEditor == nil {
+                QuickCameraButton(isEnabled: model.quickCameraCapture.canCapture(at: Date())) {
+                    cameraAction { try model.captureCurrentCamera() }
                 }
-                Button {
-                    follow.buttonTapped()
-                } label: {
-                    Image(systemName: follow.buttonSymbol)
-                        .font(.system(size: 20, weight: .semibold))
-                        .frame(width: 48, height: 48)
-                        .background(.regularMaterial, in: Circle())
-                        .foregroundStyle(follow.isFollowing ? Color.blue : Color.primary)
-                        .shadow(radius: 2)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(follow.buttonAccessibilityLabel)
             }
+            Button {
+                follow.buttonTapped()
+            } label: {
+                Image(systemName: follow.buttonSymbol)
+                    .font(.system(size: 20, weight: .semibold))
+                    .frame(width: 48, height: 48)
+                    .background(.regularMaterial, in: Circle())
+                    .foregroundStyle(follow.isFollowing ? Color.blue : Color.primary)
+                    .shadow(radius: 2)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(follow.buttonAccessibilityLabel)
         }
     }
 

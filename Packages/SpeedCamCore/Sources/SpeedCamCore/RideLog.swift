@@ -1,0 +1,187 @@
+import Foundation
+
+/// 使用者按「記錄」之後存下的一個定位點。
+public struct RidePoint: Equatable, Sendable {
+    public var time: Date
+    public var point: GeoPoint
+    /// 水平精度（公尺）。
+    public var accuracy: Double
+    public var speedMps: Double
+    public var course: Double?
+
+    public init(time: Date, point: GeoPoint, accuracy: Double, speedMps: Double, course: Double?) {
+        self.time = time
+        self.point = point
+        self.accuracy = accuracy
+        self.speedMps = speedMps
+        self.course = course
+    }
+
+    /// 不可靠的定位（基地台、沒有車速）不列入記錄。
+    public init?(fix: VehicleFix) {
+        guard fix.isReliable, fix.speedMps.isFinite, fix.point.lat.isFinite, fix.point.lon.isFinite,
+              fix.timestamp.timeIntervalSince1970.isFinite else { return nil }
+        let course = fix.course.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+        self.init(time: fix.timestamp, point: fix.point, accuracy: fix.horizontalAccuracy,
+                  speedMps: fix.speedMps, course: course)
+    }
+}
+
+/// 路線記錄的檔案格式：每點一列 CSV，邊騎邊附加，App 中途被結束也只會少最後幾秒。
+public enum RideLog {
+    public static let header = "time,lat,lon,accuracy,speed,course"
+
+    public static func row(_ p: RidePoint) -> String {
+        let course = p.course.map { String(format: "%.1f", $0) } ?? ""
+        return String(format: "%.2f,%.6f,%.6f,%.1f,%.2f,", p.time.timeIntervalSince1970,
+                      p.point.lat, p.point.lon, p.accuracy, p.speedMps) + course
+    }
+
+    /// 標頭、壞列、最後被截斷的列和時間沒有往前的列都跳過。
+    public static func points(from text: String) -> [RidePoint] {
+        var out: [RidePoint] = []
+        // 每列都以換行結束；最後沒有換行的那一列可能只寫到一半，不採用。
+        let complete = text.lastIndex(where: \.isNewline).map { text[..<$0] } ?? ""
+        for line in complete.split(whereSeparator: \.isNewline) {
+            let f = line.split(separator: ",", omittingEmptySubsequences: false)
+            guard f.count == 6 else { continue }
+            let n = f.prefix(5).compactMap { Double($0) }
+            guard n.count == 5, n.allSatisfy(\.isFinite), abs(n[1]) <= 90, abs(n[2]) <= 180, n[4] >= 0 else { continue }
+            let course = Double(f[5])
+            guard f[5].isEmpty || course?.isFinite == true else { continue }
+            let time = Date(timeIntervalSince1970: n[0])
+            if let last = out.last, time <= last.time { continue }
+            out.append(RidePoint(time: time, point: GeoPoint(lat: n[1], lon: n[2]),
+                                 accuracy: n[3], speedMps: n[4], course: course))
+        }
+        return out
+    }
+
+    /// 經過時間：「12:34」，超過一小時「1:02:03」。
+    public static func clock(_ seconds: TimeInterval) -> String {
+        let total = seconds.isFinite ? max(0, Int(min(seconds, 359_999))) : 0
+        let (h, m, s) = (total / 3_600, total / 60 % 60, total % 60)
+        return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
+    }
+}
+
+/// 一趟記錄的結果。
+public struct RideSummary: Codable, Equatable, Sendable {
+    public var start: Date
+    public var end: Date
+    public var distanceMeters: Double
+    /// 真的在走的時間，不含停等。
+    public var movingSeconds: Double
+    public var maxSpeedKmh: Double
+    /// G 值由 GPS 推算，約 3 秒平均；nil 表示可用的定位不夠。
+    public var maxAccelerationG: Double?
+    public var maxBrakingG: Double?
+    public var maxCorneringG: Double?
+
+    public init(start: Date, end: Date, distanceMeters: Double, movingSeconds: Double, maxSpeedKmh: Double,
+                maxAccelerationG: Double? = nil, maxBrakingG: Double? = nil, maxCorneringG: Double? = nil) {
+        self.start = start
+        self.end = end
+        self.distanceMeters = distanceMeters
+        self.movingSeconds = movingSeconds
+        self.maxSpeedKmh = maxSpeedKmh
+        self.maxAccelerationG = maxAccelerationG
+        self.maxBrakingG = maxBrakingG
+        self.maxCorneringG = maxCorneringG
+    }
+
+    public var duration: TimeInterval { max(0, end.timeIntervalSince(start)) }
+
+    /// 行進中的平均車速，停等不算。
+    public var averageMovingSpeedKmh: Double? {
+        movingSeconds > 0 ? SpeedUnit.kmh(fromMps: distanceMeters / movingSeconds) : nil
+    }
+}
+
+/// 逐點累計一趟的統計。
+///
+/// G 值不用加速度計：機車震動大，手機放口袋時方向也不固定。改由車速變化（加速、煞車）和
+/// 車速 × 轉向速度（過彎）推算，和手機怎麼擺無關。2026-12-05～06 兩支手機同趟核對，煞車與過彎最大值相差約 0.1 G 以內；
+/// 取約 3 秒平均可濾掉 GPS 單點跳動，代價是瞬間急煞會偏低。
+public struct RideStatistics: Sendable {
+    /// 定位約每秒一筆；相鄰超過這個間隔就當作中斷（隧道等）。
+    private static let maximumInterval: TimeInterval = 2.6
+    private static let movingMps = SpeedUnit.mps(fromKmh: 5)
+    private static let corneringMps = SpeedUnit.mps(fromKmh: 20)
+    private static let maximumAccuracyForG = 20.0
+    private static let standardGravity = 9.80665
+
+    private let start: Date
+    private var recent: [RidePoint] = []
+    private var distance = 0.0
+    private var moving: TimeInterval = 0
+    private var maxSpeed = 0.0
+    private var longitudinal = SmoothedPeak()
+    private var lateral = SmoothedPeak()
+
+    public init(start: Date) {
+        self.start = start
+    }
+
+    public mutating func add(_ point: RidePoint) {
+        guard let last = recent.last else {
+            recent = [point]
+            return
+        }
+        let interval = point.time.timeIntervalSince(last.time)
+        guard interval > 0 else { return }
+        let step = GeoMath.distance(last.point, point.point)
+        let continuous = interval <= Self.maximumInterval
+        // 停等時定位會漂移，兩點都幾乎不動就不算距離；隧道出來後補上直線距離。
+        if max(last.speedMps, point.speedMps) >= 1 || !continuous { distance += step }
+        if continuous ? max(last.speedMps, point.speedMps) >= Self.movingMps : step / interval >= Self.movingMps {
+            moving += interval
+        }
+        // 最高車速要有相鄰的點佐證，避免單點跳動。
+        if continuous, abs(point.speedMps - last.speedMps) <= SpeedUnit.mps(fromKmh: 15) {
+            maxSpeed = max(maxSpeed, last.speedMps, point.speedMps)
+        }
+        recent.append(point)
+        if recent.count > 3 { recent.removeFirst() }
+        if recent.count == 3 { addForces(recent[0], recent[1], recent[2]) }
+    }
+
+    private mutating func addForces(_ a: RidePoint, _ m: RidePoint, _ b: RidePoint) {
+        let interval = b.time.timeIntervalSince(a.time)
+        guard interval > 1.5, interval < Self.maximumInterval,
+              max(a.accuracy, m.accuracy, b.accuracy) <= Self.maximumAccuracyForG else { return }
+        longitudinal.add((b.speedMps - a.speedMps) / interval / Self.standardGravity, at: m.time)
+        // 低速時 GPS 的行進方向不準，不算過彎。
+        guard min(a.speedMps, m.speedMps, b.speedMps) > Self.corneringMps,
+              let from = a.course, m.course != nil, let to = b.course else { return }
+        let turn = GeoMath.normalize(to - from + 180) - 180
+        lateral.add(m.speedMps * GeoMath.rad(turn) / interval / Self.standardGravity, at: m.time)
+    }
+
+    public func summary(end: Date) -> RideSummary {
+        RideSummary(start: start, end: end, distanceMeters: distance, movingSeconds: moving,
+                    maxSpeedKmh: SpeedUnit.kmh(fromMps: maxSpeed),
+                    maxAccelerationG: longitudinal.maximum.map { max(0, $0) },
+                    maxBrakingG: longitudinal.minimum.map { max(0, -$0) },
+                    maxCorneringG: lateral.maximum.flatMap { high in lateral.minimum.map { max(abs(high), abs($0)) } })
+    }
+
+    /// 連續三個值的平均，記住最大和最小。
+    private struct SmoothedPeak: Sendable {
+        private var values: [Double] = []
+        private var lastTime: Date?
+        private(set) var maximum: Double?
+        private(set) var minimum: Double?
+
+        mutating func add(_ value: Double, at time: Date) {
+            if let lastTime, time.timeIntervalSince(lastTime) > 1.6 { values.removeAll() }
+            lastTime = time
+            values.append(value)
+            if values.count > 3 { values.removeFirst() }
+            guard values.count == 3 else { return }
+            let mean = values.reduce(0, +) / 3
+            maximum = max(maximum ?? mean, mean)
+            minimum = min(minimum ?? mean, mean)
+        }
+    }
+}

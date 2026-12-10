@@ -90,6 +90,9 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
   **氣壓第0步（2026-12-02）**：同檔加 `baro`（CMAltimeter 相對高度／kPa）、iOS15+ `alt`（絕對高度／acc／prec），`BarometerRecorder` 隨紀錄開關／巡航起停；開關時先問「動作與健身」（`NSMotionUsageDescription`），拒絕／無氣壓計只記 note。**僅收資料、不影響任何提醒**；高架判斷待實車匝道資料分析後再談。
   iOS 27 的 `CMAbsoluteAltitudeData.timestamp` 實測是2001起算（舊版寫成2052年），比開機秒數大一天以上改用 reference date；舊檔分析用前一列時間。
   **12/5–6 重機雙機實測（iPhone 7＋12 Pro 共 5 檔，一支手機架、一支口袋；哪支在哪裡是推測、未向使用者確認，分析在 `build\stage-baro`、未進 repo）**：建國高架、水源快速、市民高架等上下匝道看得到（約 ±6～17 m／200～700 m），兩機同段差中位數約 1 m；但**迎風造成假高度**：73 次停車有 69 次停下後高度掉（同趟兩機不獨立；2026-12-10 更正，原寫 84／88 是算錯），擬合約 −13～−17 m ×（車速/100）²，80 km/h 以上約 10～17 m、和匝道同量級；40～60 km/h 12/5 約 4～5 m、12/6 幾乎為 0，兩天不一致。高架判斷須先做車速補償＋路形比對，單一常數補償反讓兩機差變大，未定案。
+- **路線記錄（2026-12-10 使用者要求）**：和「行車紀錄」（回報問題用）分開。主畫面左下「記錄」膠囊：沒巡航就一起開始巡航，記錄中顯示經過時間、底色仍黑（紅底留給超速），再按先確認「結束並儲存／刪除／繼續」；結束跳摘要，設定→路線記錄看清單、左滑刪除。停止巡航（含滑掉 App）自動存檔，不跳摘要。
+  Core `RideLog`：可靠定位每秒一點寫 Application Support `Rides/ride-*.csv`（每5點寫一次），結束另存同名 JSON 摘要；中途被結束只剩 CSV 時，看清單補算。不上傳、不自動刪、恢復預設值不動。寫檔失敗停止記錄並顯示訊息，不影響提醒。
+  最高車速須相鄰點（≤2.6秒、差≤15 km/h）佐證；行進時間不含停等。**G 值由 GPS 車速變化／車速×轉向速度推算、約3秒平均、標「估計」**，不用加速度計（機車震動、口袋方向不定）；12/5–6 兩機同趟最大值：煞車差約0.02 G、過彎差約0.04～0.07 G、加速一趟差0.03、另一趟因 iPhone 7 定位跳動差0.29 G。瞬間急煞會偏低，未用真正的 G 感測器核對。
 - **地圖選點（第二階段 B）**：17+ `MapFeature`、16 MKMapView的 `selectableMapFeatures`，全版長按任意點、15僅長按。先卡片名稱／地址／原座標，主動作「開始導航」外觀不變、另有中性次要「新增照相點」；按開始導航才進3秒地點／10秒路線預覽，不直導航。導航／預覽禁選點，相機仍詳情、預覽藏相機；開卡停跟隨／自動回中心、藏底部／回中心，只一主動作。反查失敗提示＋log、仍用原座標；取消／改選使舊結果失效。POI／長按／相機分流／清晰度須iOS操作看圖。
 - **區間在地圖上順著路形畫**：里程牌產 `path`（[[緯度, 經度], ...]），Douglas–Peucker 簡化 6 m；`SpeedSection.displayPath` 畫、無 path 用直線，同段雙向只畫一次。`SectionPathSnapper` 以 Apple 貼路：先起終點一次規劃，長度 0.85～1.2 倍／偏路形 ≤200 m 才採，否則每 1.2 km 分段。
   Application Support的 `snappedSectionPaths.v2.json` 按方向別 `section.id`＋有序精確端點簽章驗，端點變重算、不讀v1／跨 `groupID`。每向一次、間隔1.5秒、近中心優先；同步核心不重設倒數。Apple 明確找不到路才記失敗7天；沒網路／伺服器／持續限流不寫快取，10分鐘後重排。背景估長按ID就地套用、保留active／原起時／預告／超速節流／重入及完成冷卻，不覆新路形，長度未變也不重設。
@@ -135,6 +138,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - `-galleryUserCameras quick-button|quick-confirmation|quick-navigation|quick-camera|quick-section|unset|unset-edit`：行車按鈕／確認卡（含導航、照相、區間同屏）／速限未設詳情與修改表單；375pt、一般／放大字、iOS15也拍。確認卡示例固定顯示、不啟動定位／反查或倒數，不代表手勢／實播驗收。
 - `-galleryBeepInterval min|default|max`：正式嗶聲滑桿的0.5／5／10秒純記憶體設定示例，375pt一般／放大字，iOS15也拍，不讀寫個人偏好。
 - `-galleryTripLog list|empty|recording`：行車紀錄設定頁記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `TripLogs`。
+- `-galleryRide button|recording|summary|list|empty`：路線記錄按鈕（淺灰底模擬淺色地圖）／摘要／清單記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `Rides`。
 - `-gallerySavedPlaces search|assign|card|card-menu|settings|rename|banner-style`：常用地點搜尋／指定／選點卡星號與選單／管理／改名及A／B設定，記憶體示例、不讀寫個人地點或偏好；375pt一般／放大字，iOS15也拍。
 - `-search 文字`／`-typeSearch 文字`：搜尋／約45秒輸刪；`-settings` 設定；`-vehicleMode car|motorcycleRedYellow|motorcycleWhite` 車種覆寫不儲存。
 - `-mapCenter 緯度,經度 -mapSpan 度數` 範圍；`-previewTo 緯度,經度,名稱` 預覽；`-selectPlace 緯度,經度,名稱` 正式選點反查、不預覽，與previewTo並用則預覽優先。
