@@ -105,7 +105,8 @@ struct BottomMoreMenu: View {
                 BottomPillButton(title: "設定", symbol: "gearshape.fill", tint: .black, action: onSettings)
             case .vehicles:
                 ForEach(VehicleMode.allCases, id: \.self) { mode in
-                    BottomPillButton(title: mode.routeTitle, symbol: vehicleSymbol(mode), tint: .black,
+                    // 只放車種名稱：加上「只走平面道路」會長到蓋住左下的車速，規則在設定頁說明。
+                    BottomPillButton(title: mode.displayName, symbol: vehicleSymbol(mode), tint: .black,
                                      isSelected: mode == vehicleMode) { onSelectVehicle(mode) }
                 }
             }

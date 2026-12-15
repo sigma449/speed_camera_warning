@@ -25,6 +25,7 @@ struct SpeedPageView: View {
             ZStack {
                 SpeedPageHeader(content: content, vehicleModeName: vehicleModeName, symbol: symbol,
                                 iconBackground: controlTint, height: layout.headerHeight)
+                    .dynamicTypeSize(...layout.headerMaximumTextSize)
                     .frame(maxHeight: .infinity, alignment: .top)
                 SpeedPageReadout(currentSpeedKmh: currentSpeedKmh, speedLimit: content.speedLimit,
                                  isOverspeed: content.isOverspeed, layout: layout)
@@ -55,6 +56,8 @@ struct SpeedPageView: View {
                 }
                 BottomPillButton(title: "地圖", symbol: "map.fill", tint: controlTint, action: onMap)
             }
+            // 「記錄」是固定字級；再放大，三顆並排時「開始巡航」會被截斷。
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
@@ -83,6 +86,8 @@ private struct SpeedPageLayout {
         signSize = min(72, max(0, spaceForSign))
     }
 
+    /// iPhone 7 這類矮螢幕放不下放大字；先限制字級，才不用整塊縮小而縮排、對不齊左邊。
+    var headerMaximumTextSize: DynamicTypeSize { headerHeight < 240 ? .large : .accessibility1 }
     var overspeedY: CGFloat { centerY - (Self.speedHeight + Self.overspeedHeight) / 2 }
     var unitY: CGFloat { centerY + (Self.speedHeight + Self.unitHeight) / 2 }
     var signY: CGFloat { unitY + Self.unitHeight / 2 + 8 + (signSize + 4 + Self.signLabelHeight) / 2 }
@@ -173,7 +178,7 @@ private struct SpeedPageHeader: View {
                 Color.clear.preference(key: SpeedPageHeaderHeight.self, value: geometry.size.height)
             }
         }
-        .scaleEffect(scale, anchor: .top)
+        .scaleEffect(scale, anchor: .topLeading)
         .frame(height: height, alignment: .top)
         .clipped()
         .onPreferenceChange(SpeedPageHeaderHeight.self) { [measuredHeight = $naturalHeight] in
