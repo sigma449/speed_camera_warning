@@ -2,13 +2,15 @@ import MapKit
 import SpeedCamCore
 import SwiftUI
 
-/// 主畫面左下的「記錄」按鈕。記錄中顯示經過時間，按了先確認才結束。
-/// 底色固定黑色：紅底留給超速。
+/// 「記錄」按鈕。記錄中顯示經過時間，按了先確認才結束。
+/// 地圖上維持黑底；測速頁可指定配合整頁的底色。
 struct RideRecordButton: View {
     let start: Date?
     let onStart: () -> Void
     let onFinish: () -> Void
     let onDiscard: () -> Void
+    var tint = Color.black.opacity(0.8)
+    var displayTime: Date?
     @State private var confirmEnd = false
 
     var body: some View {
@@ -19,8 +21,12 @@ struct RideRecordButton: View {
                 Image(systemName: start == nil ? "record.circle" : "stop.fill")
                     .foregroundStyle(Color(red: 1, green: 0.42, blue: 0.38))
                 if let start {
-                    TimelineView(.periodic(from: start, by: 1)) { context in
-                        Text(RideLog.clock(context.date.timeIntervalSince(start))).monospacedDigit()
+                    if let displayTime {
+                        elapsedText(since: start, at: displayTime)
+                    } else {
+                        TimelineView(.periodic(from: start, by: 1)) { context in
+                            elapsedText(since: start, at: context.date)
+                        }
                     }
                 } else {
                     Text("記錄")
@@ -31,7 +37,7 @@ struct RideRecordButton: View {
             .fixedSize()
             .padding(.horizontal, 14)
             .frame(height: 48)
-            .background(Color.black.opacity(0.8), in: Capsule())
+            .background(tint, in: Capsule())
             .foregroundStyle(.white)
             .contentShape(Capsule())
         }
@@ -42,6 +48,10 @@ struct RideRecordButton: View {
             Button("刪除這次記錄", role: .destructive, action: onDiscard)
             Button("繼續記錄", role: .cancel) {}
         }
+    }
+
+    private func elapsedText(since start: Date, at date: Date) -> some View {
+        Text(RideLog.clock(date.timeIntervalSince(start))).monospacedDigit()
     }
 }
 
@@ -360,7 +370,7 @@ struct RideGalleryView: View {
     var body: some View {
         AdaptiveNavigationStack {
             switch Self.scenario {
-            case "button", "recording": mainScreen
+            case "recording": mainScreen
             case "summary":
                 RideDetailView(summary: Self.samples[0].summary, path: MapItems.coordinates(of: MapAppearance.demoPolyline)
                     .map(\.coordinate), isMapDark: false)
@@ -380,8 +390,8 @@ struct RideGalleryView: View {
     private var mainScreen: some View {
         VStack(spacing: 8) {
             Spacer()
-            RideControlsRow(rideStart: Self.scenario == "recording" ? Date().addingTimeInterval(-3_723) : nil,
-                            toast: "行進方向朝上", onStart: {}, onFinish: {}, onDiscard: {}) {
+            RideControlsRow(rideStart: Date(timeIntervalSince1970: 0), toast: "行進方向朝上",
+                            displayTime: Date(timeIntervalSince1970: 3_723), onFinish: {}, onDiscard: {}) {
                 QuickCameraButton(isEnabled: true) {}
                 Image(systemName: "location.fill")
                     .font(.system(size: 20, weight: .semibold))
@@ -389,37 +399,12 @@ struct RideGalleryView: View {
                     .background(.regularMaterial, in: Circle())
                     .foregroundStyle(.blue)
             }
-            BottomBar(showSearch: .constant(false), showSettings: .constant(false))
+            BottomBar(isCruising: true, currentSpeedKmh: 48, speedLimit: 50, isOverspeed: false,
+                      onSpeedPage: {}, onStartCruise: {}, onSearch: {}, onEndNavigation: {}, onToggleMore: {})
         }
         .padding(.horizontal, 12)
         .padding(.bottom, 8)
         .background { Color(white: 0.9).ignoresSafeArea() }
         .navigationBarHidden(true)
-    }
-}
-
-/// 地圖下方的一列：左邊「記錄」，右邊直排按鈕，中間短暫提示。
-struct RideControlsRow<Trailing: View>: View {
-    let rideStart: Date?
-    let toast: String?
-    let onStart: () -> Void
-    let onFinish: () -> Void
-    let onDiscard: () -> Void
-    @ViewBuilder let trailing: () -> Trailing
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            RideRecordButton(start: rideStart, onStart: onStart, onFinish: onFinish, onDiscard: onDiscard)
-            Spacer(minLength: 0)
-            if let toast {
-                Text(toast)
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-                    .transition(.opacity)
-            }
-            VStack(spacing: 8) { trailing() }
-        }
     }
 }

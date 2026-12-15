@@ -29,6 +29,10 @@ struct SpeedCamApp: App {
                     TripLogGalleryView()
                 } else if model.showGallery, ProcessInfo.processInfo.arguments.contains("-galleryRide") {
                     RideGalleryView()
+                } else if model.showGallery, let scenario = galleryArgument("-gallerySpeedPage") {
+                    SpeedPageGalleryView(scenario: scenario)
+                } else if model.showGallery, let scenario = galleryArgument("-galleryControls") {
+                    BottomControlsGalleryView(scenario: scenario)
                 } else if model.showGallery, #available(iOS 17, *) {
                     GalleryRoot()
                 } else {
@@ -46,6 +50,13 @@ struct SpeedCamApp: App {
             }
             .preferredColorScheme(.dark)
         }
+    }
+
+    /// 啟動參數後面的情境名稱；沒有這個參數回 nil。
+    private func galleryArgument(_ flag: String) -> String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: flag) else { return nil }
+        return arguments.dropFirst(index + 1).first ?? ""
     }
 }
 

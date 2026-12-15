@@ -118,6 +118,10 @@ shot "ios15-03-demo-near"
 sleep 60
 assert_running "展示模式（區間倒數）"
 shot "ios15-04-demo-section"
+
+launch_app -demo -speedPage
+sleep 22
+shot "ios15-02b-demo-speed-page"
 fi
 
 if selected smoke || selected map; then
@@ -214,6 +218,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/trip-log-screenshots.sh"
 capture_trip_log "ios15-20-trip-log"
 source "$(dirname "${BASH_SOURCE[0]}")/ride-screenshots.sh"
 capture_rides "ios15-22-ride"
+source "$(dirname "${BASH_SOURCE[0]}")/speed-page-screenshots.sh"
+capture_speed_page "ios15-23"
 fi
 
 xcrun simctl spawn "${UDID}" log show --last 20m --style compact \

@@ -594,10 +594,6 @@ final class AppModel: ObservableObject {
         lastReliableFix = nil
     }
 
-    func toggleCruise() {
-        isCruising ? stopCruise() : startCruise()
-    }
-
     // MARK: 導航
 
     /// 搜尋的中心點：巡航中用最新定位，否則用系統記得的最後位置。

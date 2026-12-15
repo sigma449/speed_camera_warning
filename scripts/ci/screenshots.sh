@@ -209,6 +209,10 @@ shot "03-demo-near-overspeed"
 sleep 65
 shot "04-demo-section-countdown"
 
+launch_app -demo -speedPage
+sleep 20
+shot "02b-demo-speed-page"
+
 # 3) 一般啟動（使用 App 內建的真實資料；預設會自動開始巡航）
 launch_app
 sleep 8
@@ -305,7 +309,7 @@ shot "16-preview-route"
 sleep 14
 shot "17-navigation-started"
 
-# 8) 車種：設定頁、底部按鈕的小字、兩種機車的路線預覽（從台北到新竹，紅黃牌應該走快速道路，白牌走平面道路）
+# 8) 車種：設定頁與兩種機車的路線預覽（從台北到新竹，紅黃牌應該走快速道路，白牌走平面道路）
 launch_app -autoStartCruise NO -settings -vehicleMode motorcycleRedYellow
 sleep 8
 shot "18-settings-red-yellow"
@@ -432,6 +436,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/trip-log-screenshots.sh"
 capture_trip_log "52-trip-log"
 source "$(dirname "${BASH_SOURCE[0]}")/ride-screenshots.sh"
 capture_rides "53-ride"
+source "$(dirname "${BASH_SOURCE[0]}")/speed-page-screenshots.sh"
+capture_speed_page "54"
 fi
 
 # App 的紀錄（確認啟動參數、sheet、地圖範圍、區間貼齊、路線選擇有沒有生效）

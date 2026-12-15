@@ -56,10 +56,13 @@ struct SettingsView: View {
                 Group {
                     Section {
                         Toggle("開啟 App 時自動開始巡航", isOn: $autoStartCruise)
+                        if model.isCruising {
+                            Button("停止巡航", role: .destructive) { model.stopCruise() }
+                        }
                     } header: {
                         Text("巡航")
                     } footer: {
-                        Text("開啟後，打開 App 就會開始偵測測速照相，不用再按 ▶︎。")
+                        Text("開啟後，打開 App 就會開始偵測測速照相，不用再按「開始巡航」。從多工畫面滑掉 App 也會停止巡航；只鎖定螢幕或切到別的 App 不會停。")
                     }
                     Section("路線記錄") {
                         NavigationLink {
@@ -166,7 +169,7 @@ struct SettingsView: View {
                     } header: {
                         Text("Live Activity")
                     } footer: {
-                        Text("iOS 26 起，Live Activity 會出現在 CarPlay 儀表板（Dashboard）。CarPlay 上的位置和大小由系統決定；想看得更清楚，可以到 iPhone「設定 → 一般 → CarPlay → 選擇車輛 → 顯示」開啟 Smart Display Zoom。「重要時刻跳出提醒」會在接近照相點、超速、區間開始和歸零時提醒；不在 Dashboard 頁面時，CarPlay 會顯示成畫面底部的通知。提醒會有系統提示音，覺得和語音重疊可以關掉。從 App 切換器滑掉 App 後，卡片會在停止更新約 2 分鐘後顯示「已停止更新」；要完全移除，請回 App 按「停止巡航」，或在鎖定畫面滑掉卡片。")
+                        Text("iOS 26 起，Live Activity 會出現在 CarPlay 儀表板（Dashboard）。CarPlay 上的位置和大小由系統決定；想看得更清楚，可以到 iPhone「設定 → 一般 → CarPlay → 選擇車輛 → 顯示」開啟 Smart Display Zoom。「重要時刻跳出提醒」會在接近照相點、超速、區間開始和歸零時提醒；不在 Dashboard 頁面時，CarPlay 會顯示成畫面底部的通知。提醒會有系統提示音，覺得和語音重疊可以關掉。從 App 切換器滑掉 App 後，卡片會在停止更新約 2 分鐘後顯示「已停止更新」；要完全移除，請在 App 設定的「巡航」按「停止巡航」，或在鎖定畫面滑掉卡片。")
                     }
                 }
 

@@ -9,7 +9,7 @@ capture_rides() {
       echo "::error::無法設定路線記錄截圖的文字大小：${size}"
       return 1
     fi
-    for scenario in button recording summary list empty; do
+    for scenario in recording summary list empty; do
       launch_app -autoStartCruise NO -gallery -galleryRide "${scenario}"
       sleep 3
       shot "${prefix}-${scenario}-${text}-375"

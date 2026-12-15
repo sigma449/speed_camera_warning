@@ -200,7 +200,9 @@ struct UserCameraGalleryView: View {
                         .accessibilityLabel("回到目前位置")
                     }
                 }
-                BottomBar(showSearch: .constant(false), showSettings: .constant(false))
+                BottomBar(isCruising: true, currentSpeedKmh: 48, speedLimit: 50, isOverspeed: false,
+                          isNavigating: scenario == "quick-navigation",
+                          onSpeedPage: {}, onStartCruise: {}, onSearch: {}, onEndNavigation: {}, onToggleMore: {})
             }
             .padding(.horizontal, 12)
             .padding(.bottom, 8)
