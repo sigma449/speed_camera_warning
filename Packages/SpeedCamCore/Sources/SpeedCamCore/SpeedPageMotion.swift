@@ -43,9 +43,9 @@ public struct SpeedPageMotion: Equatable, Sendable {
 
     public init() {}
 
-    /// 只在沒有提醒要看的時候顯示：預告、區間、超速和沒巡航都淡出。
+    /// 接近照相點和區間測速照常播放；只有超速（整頁變紅）和沒巡航才淡出。
     public static func isShown(content: SpeedPageContent) -> Bool {
-        (content.kind == .clear || content.kind == .ahead) && !content.isOverspeed
+        content.kind != .stopped && !content.isOverspeed
     }
 
     public mutating func advance(seconds: Double, targetSpeedKmh: Double, isShown: Bool) {

@@ -217,14 +217,14 @@ iOS 26 導航＋照相對照：`29`／`49`（一般字級）、`33`／`50`（放
 | 檔名 | 情境 |
 |---|---|
 | `P-speed-情境-normal-375.png` | `cruise`、`parked`（停車，動畫停在原地）、`camera`、`overspeed`、`section`、`section-fast`、`zero`、`approach`、`tech`、`stopped`；另可用 `ahead` 看未到提醒距離 |
-| `P-motion-動畫-normal-375.png`、`P-motion-動畫-later-normal-375.png` | `road`、`sides`、`stars`、`off`（`-gallerySpeedPage ahead -speedMotion 動畫`，覆寫不儲存），同一次啟動隔一秒各拍一張 |
+| `P-motion-動畫-normal-375.png`、`P-motion-動畫-later-normal-375.png` | `road`、`sides`、`stars`、`off`（`-gallerySpeedPage section -speedMotion 動畫`，覆寫不儲存），同一次啟動隔一秒各拍一張 |
 | `P-speed-motion-settings-T-375.png` | 設定的「測速頁動畫」選項，記憶體示例 |
 | `P-speed-情境-large-text-375.png` | `camera`、`section-fast`、`stopped`、`motion-settings` |
 | `P-controls-頁-T-375.png` | `idle`：平常、記錄中、導航超速、沒巡航；`more`：更多選單與紅黃牌選取狀態 |
 
 `map`／`full`／`all` 另用 `-demo -speedPage` 在正式頁面拍 `02b-demo-speed-page.png`／`ios15-02b-demo-speed-page.png`。
 動畫只證明有畫、前後兩張不同、沒蓋到文字；`off` 兩張要一樣。流暢度、耗電、淡出過程和「減少動態效果」要實機看。
-看真圖時核對各狀態車速都在螢幕正中央，iPhone 7 放大字不蓋住車速／按鈕，朝向提示、長名稱與取締項目可讀。
+看真圖時核對各狀態車速都在螢幕正中央，超速和沒巡航沒有動畫、其他狀態都有，iPhone 7 放大字不蓋住車速／按鈕，朝向提示、長名稱與取締項目可讀。
 截圖不驗證手勢：須在 iOS 操作核對頁面切換不停止巡航／導航／記錄、更多選單外點只會收起、VoiceOver 不自動收選單，以及預覽暫停倒數與切換車種。
 
 ### 下載截圖與驗收資料

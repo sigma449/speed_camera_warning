@@ -32,9 +32,9 @@ capture_speed_page() (
       shot "${prefix}-controls-${scenario}-${text}-375"
     done
     if [[ "${text}" == normal ]]; then
-      # 每種動畫隔一秒拍兩張，比對才知道真的在動；ahead 有速限牌，順便看會不會疊到。
+      # 每種動畫隔一秒拍兩張，比對才知道真的在動；區間的文字最多又有速限牌，順便看會不會疊到。
       for motion in road sides stars off; do
-        launch_app -autoStartCruise NO -gallery -gallerySpeedPage ahead -speedMotion "${motion}"
+        launch_app -autoStartCruise NO -gallery -gallerySpeedPage section -speedMotion "${motion}"
         sleep 3
         shot "${prefix}-motion-${motion}-normal-375"
         sleep 1

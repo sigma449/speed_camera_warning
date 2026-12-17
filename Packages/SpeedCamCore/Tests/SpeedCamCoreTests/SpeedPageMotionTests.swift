@@ -15,14 +15,15 @@ final class SpeedPageMotionTests: XCTestCase {
     }
 
     private func content(cruising: Bool = true, phase: AlertPhase? = nil, overspeed: Bool = false,
-                         approaching: Bool = false, sectionRemaining: Double? = nil) -> SpeedPageContent {
+                         approaching: Bool = false, sectionRemaining: Double? = nil,
+                         sectionOverspeed: Bool = false) -> SpeedPageContent {
         let section = SpeedSection(id: "section", name: "台64線", start: GeoPoint(lat: 25, lon: 121.5),
                                    end: GeoPoint(lat: 25, lon: 121.52), lengthMeters: 3_800, speedLimit: 60)
         let start = Date(timeIntervalSince1970: 0)
         let status = sectionRemaining.map {
             SectionStatus(section: section, startTime: start, elapsed: 10, minimumSeconds: 63, remainingSeconds: $0,
                           earliestExit: start.addingTimeInterval(63), traveledMeters: 2_700, remainingMeters: 1_100,
-                          averageKmh: 60, suggestedMaxKmh: 70, effectiveLimitKmh: 70, isOverspeed: false)
+                          averageKmh: 60, suggestedMaxKmh: 70, effectiveLimitKmh: 70, isOverspeed: sectionOverspeed)
         }
         let target = phase.map {
             CameraTarget(camera: Camera(id: "fixed", type: .fixed, lat: 25, lon: 121.5, speedLimit: 50),
@@ -33,12 +34,14 @@ final class SpeedPageMotionTests: XCTestCase {
                                 currentSpeedKmh: 48, settings: AlertSettings())
     }
 
-    func testShownOnlyWhenThereIsNoReminderToRead() {
-        XCTAssertTrue(SpeedPageMotion.isShown(content: content()))
-        XCTAssertTrue(SpeedPageMotion.isShown(content: content(phase: .approaching)), "只是偵測到、還沒預告")
-        for hidden in [content(phase: .approaching, overspeed: true), content(phase: .pre), content(phase: .near),
-                       content(approaching: true), content(sectionRemaining: 52), content(sectionRemaining: 0),
-                       content(cruising: false)] {
+    func testHiddenOnlyWhenOverspeedOrNotCruising() {
+        for shown in [content(), content(phase: .approaching), content(phase: .pre), content(phase: .near),
+                      content(approaching: true), content(sectionRemaining: 52), content(sectionRemaining: 0)] {
+            XCTAssertTrue(SpeedPageMotion.isShown(content: shown), shown.title)
+        }
+        for hidden in [content(phase: .approaching, overspeed: true), content(phase: .pre, overspeed: true),
+                       content(phase: .near, overspeed: true), content(sectionRemaining: 52, sectionOverspeed: true),
+                       content(phase: .near, overspeed: true, sectionRemaining: 52), content(cruising: false)] {
             XCTAssertFalse(SpeedPageMotion.isShown(content: hidden), hidden.title)
         }
     }
@@ -64,13 +67,22 @@ final class SpeedPageMotionTests: XCTestCase {
         XCTAssertEqual(motion.speedKmh, 60, accuracy: 0.5)
     }
 
-    func testFadesOutQuicklyWhenAReminderAppears() {
+    func testFadesOutQuicklyWhenOverspeedAndReturnsAtTheSameFlow() {
         var motion = moving()
         XCTAssertEqual(motion.opacity, 1)
         run(&motion, seconds: SpeedPageMotion.fadeSeconds / 2, speed: 60, shown: false)
         XCTAssertEqual(motion.opacity, 0.5, accuracy: 0.05)
         run(&motion, seconds: SpeedPageMotion.fadeSeconds / 2 + 0.05, speed: 60, shown: false)
         XCTAssertEqual(motion.opacity, 0)
+
+        // 收起期間不重畫；再出現時接著原本的流速，不從靜止重新起步。
+        let hidden = motion
+        motion.advance(seconds: 30, targetSpeedKmh: 60, isShown: true)
+        XCTAssertEqual(motion.speedKmh, hidden.speedKmh, accuracy: 0.1)
+        XCTAssertLessThan(motion.travel - hidden.travel, 0.1)
+        XCTAssertLessThan(motion.opacity, 0.2)
+        run(&motion, seconds: SpeedPageMotion.fadeSeconds, speed: 60)
+        XCTAssertEqual(motion.opacity, 1)
     }
 
     func testStoppingFreezesInPlaceWithoutFading() {

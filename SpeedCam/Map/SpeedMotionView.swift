@@ -47,7 +47,7 @@ enum SpeedMotionStyle: String, CaseIterable, Identifiable {
 struct SpeedMotionView: View {
     let style: SpeedMotionStyle
     let speedKmh: Int
-    /// 畫面上沒有提醒要看。
+    /// 超速或沒巡航時為 false，淡出後移除。
     let isShown: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -90,7 +90,6 @@ struct SpeedMotionView: View {
             case .hidden:
                 guard await Self.wait(SpeedPageMotion.fadeSeconds + 0.2) else { return }
                 isDrawing = false
-                clock.reset()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
@@ -171,10 +170,5 @@ private final class SpeedMotionClock {
         }
         last = date
         return motion
-    }
-
-    func reset() {
-        motion = SpeedPageMotion()
-        last = nil
     }
 }
