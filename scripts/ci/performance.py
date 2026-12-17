@@ -16,25 +16,30 @@ from pathlib import Path
 
 BUNDLE = "tw.speedcammap.app"
 SPEED = 22  # 公尺／秒，約 79 km/h；走速限 80 以上的區間，不會超速
-SETTLE = 25
+CRAWL = 1  # 公尺／秒，低於 4 km/h 算停車；完全不動時 iOS 15 模擬器不再送定位，App 會停在最後車速
+SETTLE = 55  # 導航預覽要 13 秒，再留時間讓畫面與車速穩定
 STEP = 2
 MB = 1024 * 1024
+SNAP_LIMIT = 12 * 60
+SECTION = "auto-台61-148.1-156.4"  # 8.3 公里，Apple 一次就規劃得出同向路線
 
-# 名稱、說明、啟動參數、是否移動、量幾秒、是否做洩漏檢查
+# 名稱、說明、啟動參數、車速（None 不動）、量幾秒、是否做洩漏檢查
+ROAD = ["-speedPage", "-speedMotion", "road"]
 SCENARIOS = [
-    ("first-launch", "第一次啟動（含區間貼路）", [], True, 150, False),
-    ("map-idle", "地圖，沒巡航、靜止", ["-autoStartCruise", "NO"], False, 60, False),
-    ("map-cruise", "地圖巡航", [], True, 60, False),
-    ("navigation", "導航", ["-previewTo", "{end},路線終點"], True, 60, False),
-    ("speed-off", "測速頁，動畫關閉", ["-speedPage", "-speedMotion", "off"], True, 60, False),
-    ("speed-road", "測速頁，路面標線", ["-speedPage", "-speedMotion", "road"], True, 60, False),
-    ("speed-sides", "測速頁，兩側白點", ["-speedPage", "-speedMotion", "sides"], True, 60, False),
-    ("speed-stars", "測速頁，星空", ["-speedPage", "-speedMotion", "stars"], True, 60, False),
-    ("speed-parked", "測速頁，停車（路面標線）", ["-speedPage", "-speedMotion", "road"], False, 60, False),
-    ("speed-background", "測速頁巡航中切到別的 App", ["-speedPage", "-speedMotion", "road"], True, 60, False),
-    ("long-map", "地圖巡航 7 分鐘", [], True, 420, True),
-    ("long-speed", "測速頁路面標線 7 分鐘", ["-speedPage", "-speedMotion", "road"], True, 420, True),
-    ("long-switch", "每 5 秒切換測速頁／地圖", ["-switchPages", "5"], True, 420, True),
+    ("first-launch", "第一次啟動（區間貼路中）", [], SPEED, 300, False),
+    ("map-idle", "地圖，沒巡航、靜止", ["-autoStartCruise", "NO"], None, 40, False),
+    ("map-cruise", "地圖巡航", [], SPEED, 60, False),
+    ("navigation", "導航", ["-previewTo", "{end},路線終點"], SPEED, 60, False),
+    ("speed-off", "測速頁，動畫關閉", ["-speedPage", "-speedMotion", "off"], SPEED, 40, False),
+    ("speed-road", "測速頁，路面標線", ROAD, SPEED, 40, False),
+    ("speed-sides", "測速頁，兩側白點", ["-speedPage", "-speedMotion", "sides"], SPEED, 40, False),
+    ("speed-stars", "測速頁，星空", ["-speedPage", "-speedMotion", "stars"], SPEED, 40, False),
+    ("speed-parked", "測速頁，停車（路面標線）", ROAD, CRAWL, 40, False),
+    ("speed-background", "測速頁巡航中切到別的 App", ROAD, SPEED, 40, False),
+    ("long-map", "地圖巡航 5 分鐘", [], SPEED, 300, True),
+    ("long-speed", "測速頁路面標線 5 分鐘", ROAD, SPEED, 300, True),
+    ("long-switch", "每 5 秒切換測速頁／地圖", ["-switchPages", "5"], SPEED, 300, True),
+    ("navigation-again", "導航（再量一次）", ["-previewTo", "{end},路線終點"], SPEED, 60, False),
 ]
 
 USAGE_FIELDS = """user system idle_wakeups interrupt_wakeups pageins wired resident footprint start exit
@@ -77,18 +82,24 @@ def meters(a, b):
 
 
 def driving_route(database):
-    """最長的高速區間路形，前面加 1 公里直線：會經過預告、進入區間與倒數。"""
-    paths = [s["path"] for s in database["sections"] if s.get("path") and s.get("speedLimit", 0) >= 80]
+    """量測用區間的中心線，前面加 1 公里直線。
+
+    里程牌路形在左右兩側車道間來回跳（每 100 公尺側移約 20 公尺），取相鄰兩點的中點才是車子會走的線。
+    """
+    paths = {s["id"]: s["path"] for s in database["sections"] if s.get("path") and s.get("speedLimit", 0) >= 80}
     if not paths:
         raise ValueError("資料裡沒有速限 80 以上且有路形的區間")
-    path = max(paths, key=lambda p: sum(meters(a, b) for a, b in zip(p, p[1:])))
+    longest = max(paths, key=lambda i: sum(meters(a, b) for a, b in zip(paths[i], paths[i][1:])))
+    section = SECTION if SECTION in paths else longest
+    raw = paths[section]
+    path = [raw[0]] + [[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] for a, b in zip(raw, raw[1:])] + [raw[-1]]
     ahead = next((p for p in path if meters(path[0], p) >= 300), path[-1])
     scale = 1_000 / meters(path[0], ahead)
-    return [[path[0][i] - (ahead[i] - path[0][i]) * scale for i in (0, 1)]] + path
+    return section, [[path[0][i] - (ahead[i] - path[0][i]) * scale for i in (0, 1)]] + path
 
 
 def summarize(samples):
-    """samples：(秒, CPU 累計秒, footprint 位元組, 指令數, 喚醒次數, 畫面服務 CPU 累計秒)。"""
+    """samples：(秒, CPU 累計秒, footprint 位元組, 指令數, 喚醒次數, 畫面服務 CPU 累計秒, 整機忙碌, 整機總計)。"""
     first, last = samples[0], samples[-1]
     span = last[0] - first[0]
     windows = sorted((b[1] - a[1]) / (b[0] - a[0]) * 100 for a, b in zip(samples, samples[1:]))
@@ -107,6 +118,7 @@ def summarize(samples):
         "cpuPercent": round((last[1] - first[1]) / span * 100, 1),
         "cpuPercentP95": round(windows[min(len(windows) - 1, int(len(windows) * 0.95))], 1),
         "renderPercent": round((last[5] - first[5]) / span * 100, 1),
+        "hostBusyPercent": round((last[6] - first[6]) / max(1, last[7] - first[7]) * 100),
         "instructionsPerSecondM": round((last[3] - first[3]) / span / 1e6, 1),
         "wakeupsPerSecond": round((last[4] - first[4]) / span, 1),
         "memoryStartMB": round(memory[0], 1),
@@ -115,6 +127,27 @@ def summarize(samples):
         "memorySlopeMBPerMinute": round(slope(samples), 2),
         "memorySlopeLastThirdMBPerMinute": round(slope(samples[-third:]), 2),
     }
+
+
+def host_ticks():
+    """整台機器的（忙碌, 總計）CPU tick。機器滿載時其他程序會讓 App 的 CPU 時間一起變大，要一併記錄。"""
+    library = ctypes.CDLL("/usr/lib/libSystem.dylib")
+    ticks, count = (ctypes.c_uint32 * 4)(), ctypes.c_uint32(4)  # user、system、idle、nice
+    if library.host_statistics(library.mach_host_self(), 3, ticks, ctypes.byref(count)) != 0:
+        raise RuntimeError("讀不到整機 CPU 使用量")
+    return sum(ticks) - ticks[2], sum(ticks)
+
+
+def wait_until_quiet(limit):
+    """模擬器剛開機的背景工作會佔滿 CI 機器；連續 15 秒低於 30% 才開始，最多等 limit 秒。"""
+    start, quiet, busy = time.monotonic(), 0, 100
+    while quiet < 3 and time.monotonic() - start < limit:
+        before = host_ticks()
+        time.sleep(5)
+        after = host_ticks()
+        busy = (after[0] - before[0]) / max(1, after[1] - before[1]) * 100
+        quiet = quiet + 1 if busy < 30 else 0
+    print(f"等了 {time.monotonic() - start:.0f} 秒，整機忙碌 {busy:.0f}%", flush=True)
 
 
 def run(*command, timeout=120):
@@ -149,6 +182,14 @@ class Simulator:
     def simctl(self, command, *arguments, timeout=120):
         return run("xcrun", "simctl", command, self.udid, *arguments, timeout=timeout)
 
+    def snapped_paths(self):
+        """App 已經算好的貼路路形（區間 id → 點列；規劃不出來的是空的）。"""
+        container = run("xcrun", "simctl", "get_app_container", self.udid, BUNDLE, "data").strip()
+        file = Path(container) / "Library/Application Support/snappedSectionPaths.v2.json"
+        if not file.exists():
+            return {}
+        return {key: entry.get("path") or [] for key, entry in json.loads(file.read_text(encoding="utf-8")).items()}
+
     def stop(self):
         # 巡航中被結束的 App 可能被系統叫回背景，所以結束兩次。
         for _ in range(2):
@@ -172,6 +213,26 @@ def tool(output, *command):
     return text
 
 
+def write_report(output, report, failures):
+    report["failures"] = failures
+    (output / "performance.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    lines = [f"### {report['device']}（{report['machine']}）", "",
+             "| 情境 | CPU 平均／P95 % | 畫面服務 % | 整機忙碌 % | 記憶體 起／迄／最高 MB | 成長 MB/分（全程／最後三分之一） | 洩漏 |",
+             "|---|---|---|---|---|---|---|"]
+    for row in report["results"].values():
+        leak = row.get("leaks")
+        lines.append(f"| {row['title']} | {row['cpuPercent']}／{row['cpuPercentP95']} | {row['renderPercent']} "
+                     f"| {row['hostBusyPercent']} "
+                     f"| {row['memoryStartMB']}／{row['memoryEndMB']}／{row['memoryMaxMB']} "
+                     f"| {row['memorySlopeMBPerMinute']}／{row['memorySlopeLastThirdMBPerMinute']} "
+                     f"| {str(leak['count']) + ' 個、' + str(leak['bytes']) + ' B' if leak else '—'} |")
+    if snapped := report["results"].get("first-launch", {}).get("snapped"):
+        lines += ["", f"區間貼路：啟動後 {snapped['seconds']} 秒時完成 {snapped['count']}／{snapped['sections']} 段。"]
+    text = "\n".join(lines) + "\n"
+    (output / "performance.md").write_text(text, encoding="utf-8")
+    return text
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--system", choices=["ios26", "ios15"], required=True)
@@ -179,8 +240,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     options = parser.parse_args()
     options.output.mkdir(parents=True, exist_ok=True)
-    route = driving_route(json.loads(Path("SpeedCam/Resources/cameras.json").read_text(encoding="utf-8")))
-    points = [f"{lat:.6f},{lon:.6f}" for lat, lon in route]
+    database = json.loads(Path("SpeedCam/Resources/cameras.json").read_text(encoding="utf-8"))
+    section, route = driving_route(database)
     tick = seconds_per_tick()
     device = Simulator(options.system, options.app)
     Path("screenshots").mkdir(exist_ok=True)
@@ -189,15 +250,20 @@ def main():
     report = {"device": device.name, "machine": f"{machine[0]}，{machine[1]} 核心", "results": {}}
     failures = []
 
-    for name, title, arguments, moving, seconds, deep in SCENARIOS:
+    wait_until_quiet(420)
+
+    for name, title, arguments, speed, seconds, deep in SCENARIOS:
         print(f"== {name}：{title}", flush=True)
         try:
             device.stop()
             device.simctl("location", "clear")
-            if moving:
-                device.simctl("location", "start", f"--speed={SPEED}", "--interval=1", *points)
+            wait_until_quiet(30)
+            points = [f"{lat:.6f},{lon:.6f}" for lat, lon in route]
+            if speed:
+                device.simctl("location", "start", f"--speed={speed}", "--interval=1", *points)
             else:
                 device.simctl("location", "set", points[1])
+            launched = time.monotonic()
             pid = device.launch([a.replace("{end}", points[-1]) for a in arguments])
             time.sleep(SETTLE)
             if name == "speed-background":
@@ -209,7 +275,7 @@ def main():
                 app, render = usage(pid), usage(device.render_pid)
                 samples.append((time.monotonic() - start, (app.user + app.system) * tick, app.footprint,
                                 app.instructions, app.idle_wakeups + app.interrupt_wakeups,
-                                (render.user + render.system) * tick))
+                                (render.user + render.system) * tick, *host_ticks()))
                 if samples[-1][0] >= seconds:
                     break
                 time.sleep(STEP)
@@ -220,29 +286,28 @@ def main():
                 found = re.search(r"(\d+) leaks? for (\d+) total leaked bytes", leaks)
                 row["leaks"] = {"count": int(found[1]), "bytes": int(found[2])} if found else None
                 tool(options.output / f"{name}-vmmap.txt", "vmmap", "--summary", str(pid))
-            if name in ("map-cruise", "navigation", "speed-off", "speed-road", "long-switch"):
+            if name in ("map-cruise", "navigation", "speed-off", "speed-road", "long-switch",
+                        "navigation-again"):
                 tool(options.output / f"{name}-sample.txt", "sample", str(pid), "5")
+            if name == "first-launch":
+                # 其餘情境要在貼路做完之後量，否則分不出是貼路還是平常的用量；之後改走 Apple 貼齊的車道。
+                while len(device.snapped_paths()) < len(database["sections"]) and time.monotonic() - launched < SNAP_LIMIT:
+                    time.sleep(5)
+                snapped = device.snapped_paths()
+                row["snapped"] = {"count": len(snapped), "sections": len(database["sections"]),
+                                  "seconds": round(time.monotonic() - launched)}
+                route = snapped.get(section) or route
+                print(f"改走貼路後的 {section}：{len(route)} 點", flush=True)
             report["results"][name] = row
             (options.output / f"{name}-samples.json").write_text(json.dumps(samples), encoding="utf-8")
             print(json.dumps(row, ensure_ascii=False), flush=True)
         except (RuntimeError, subprocess.TimeoutExpired) as error:
             failures.append(name)
             print(f"::error::{name} 量測失敗：{error}", flush=True)
+        write_report(options.output, report, failures)  # 每個情境都存，逾時也留得住前面的結果
     device.stop()
 
-    report["failures"] = failures
-    (options.output / "performance.json").write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    lines = [f"### {report['device']}（{report['machine']}）", "",
-             "| 情境 | CPU 平均／P95 % | 畫面服務 % | 記憶體 起／迄／最高 MB | 成長 MB/分（全程／最後三分之一） | 洩漏 |",
-             "|---|---|---|---|---|---|"]
-    for row in report["results"].values():
-        leak = row.get("leaks")
-        lines.append(f"| {row['title']} | {row['cpuPercent']}／{row['cpuPercentP95']} | {row['renderPercent']} "
-                     f"| {row['memoryStartMB']}／{row['memoryEndMB']}／{row['memoryMaxMB']} "
-                     f"| {row['memorySlopeMBPerMinute']}／{row['memorySlopeLastThirdMBPerMinute']} "
-                     f"| {str(leak['count']) + ' 個、' + str(leak['bytes']) + ' B' if leak else '—'} |")
-    text = "\n".join(lines) + "\n"
-    (options.output / "performance.md").write_text(text, encoding="utf-8")
+    text = write_report(options.output, report, failures)
     print(text)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as file:

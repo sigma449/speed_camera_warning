@@ -45,11 +45,15 @@ Linux 準備 ci-data
 
 ### CPU 與記憶體
 
-`performance` 用 Release 版與同輪完整資料，在 iOS 26 與 iPhone 7／iOS 15.5 模擬器沿真實區間路形以約 79 km/h 模擬行駛，
-量地圖、導航、測速頁各動畫、停車、切到背景，以及三段 7 分鐘長跑（地圖、測速頁、每 5 秒切換兩頁）。
+`performance` 用 Release 版與同輪完整資料，在 iOS 26 與 iPhone 7／iOS 15.5 模擬器沿真實區間以約 79 km/h 模擬行駛，
+量第一次啟動（區間貼路中）、地圖、導航、測速頁各動畫、停車、切到背景，以及三段 5 分鐘長跑（地圖、測速頁、每 5 秒切換兩頁）。
 `scripts\ci\performance.py` 讀核心記錄的累計 CPU 時間與 footprint；結果在 `perf-ios26-evidence`／`perf-ios15-evidence` 的
 `performance/`：`performance.md` 總表、每 2 秒樣本、截圖、`leaks`／`vmmap`／`sample` 佐證。
 百分比以 Mac 一個核心為 100%，**只能互相比較與找異常成長，不能換算成 iPhone 的耗電、發熱或流暢度**；沒有門檻，量不到或 App 結束才失敗。
+
+- 先看「整機忙碌」：模擬器剛開機時機器滿載，App 的 CPU 時間也會跟著變大，忙碌程度差很多的兩列不能比。
+  腳本會等機器閒下來、等貼路做完才量其他情境，導航前後各量一次確認沒有順序影響。
+- `simctl location start` 不給可用的行車方向，App 只在模擬器版用前後兩點補上（`LocationProvider`，實機不編譯），才跑得到區間倒數與朝前的地圖。
 
 ## 資料完整性與發布契約
 
