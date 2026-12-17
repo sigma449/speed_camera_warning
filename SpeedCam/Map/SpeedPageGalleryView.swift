@@ -3,10 +3,20 @@ import SwiftUI
 
 struct SpeedPageGalleryView: View {
     let scenario: String
+    @State private var motionStyle = SpeedMotionStyle.resolved(stored: .defaultStyle)
 
     var body: some View {
-        if let sample = Self.sample(for: scenario) {
-            SpeedPageView(content: sample.content, currentSpeedKmh: sample.speed, vehicleModeName: VehicleMode.car.displayName,
+        if scenario == "motion-settings" {
+            AdaptiveNavigationStack {
+                Form { SpeedMotionSettings(selection: $motionStyle) }
+                    .navigationTitle("設定")
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+            .frame(maxWidth: 375)
+            .frame(maxWidth: .infinity)
+        } else if let sample = Self.sample(for: scenario) {
+            SpeedPageView(content: sample.content, currentSpeedKmh: sample.speed, motionStyle: motionStyle,
+                          vehicleModeName: VehicleMode.car.displayName,
                           symbol: sample.symbol, rideStart: nil, statusMessage: nil,
                           onMap: {}, onStartCruise: {}, onRideStart: {}, onRideFinish: {}, onRideDiscard: {}, onCloseMessage: {})
                 .frame(maxWidth: 375)

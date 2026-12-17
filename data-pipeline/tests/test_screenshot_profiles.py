@@ -26,7 +26,7 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
         assert not any("-route-" in path.name or "3d" in path.name for path in images)
         assert not any(path.name == demo_speed or path.name.startswith(f"{speed_prefix}-") for path in images)
     elif profile == "full":
-        assert len(images) == (112 if ios15 else 157)
+        assert len(images) == (122 if ios15 else 167)
         assert (tmp_path / "screenshots" / demo_speed).exists()
         assert not any(path.name.startswith(("35-", "36-", "37-", "38-", "ios15-14-", "ios15-16-")) for path in images)
         prefix = "ios15-17-user-camera" if entry == "ios15-run.sh" else "47-user-camera"
@@ -60,13 +60,16 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
             for text in ("normal", "large-text"):
                 assert (tmp_path / "screenshots" / f"{ride_prefix}-{scenario}-{text}-375.png").exists()
         assert not any(path.name.startswith(f"{ride_prefix}-button-") for path in images)
-        normal_speed = ("cruise", "camera", "overspeed", "section", "section-fast", "zero", "approach", "tech", "stopped")
-        large_speed = ("camera", "section-fast", "stopped")
+        normal_speed = ("cruise", "camera", "overspeed", "section", "section-fast", "zero", "approach", "tech", "stopped",
+                        "motion-settings")
+        large_speed = ("camera", "section-fast", "stopped", "motion-settings")
         assert {path.name for path in images if path.name.startswith(f"{speed_prefix}-")} == {
             *(f"{speed_prefix}-speed-{scenario}-normal-375.png" for scenario in normal_speed),
             *(f"{speed_prefix}-speed-{scenario}-large-text-375.png" for scenario in large_speed),
             *(f"{speed_prefix}-controls-{page}-{text}-375.png"
               for page in ("idle", "more") for text in ("normal", "large-text")),
+            *(f"{speed_prefix}-motion-{motion}{later}-normal-375.png"
+              for motion in ("road", "sides", "stars", "off") for later in ("", "-later")),
         }
         if entry == "screenshots.sh":
             for name in ("29b-banners-navigation-camera-badge-375", "49b-banners-navigation-overspeed-badge-375",

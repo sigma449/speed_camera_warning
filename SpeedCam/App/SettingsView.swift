@@ -92,6 +92,7 @@ struct SettingsView: View {
                         Text("只存在這支手機，不會上傳。搜尋目的地時會列在最上面，點一下就預覽路線。")
                     }
                     MapStyleSettings()
+                    SpeedMotionSettings()
                     BannerStyleSettings()
                     Section {
                         Toggle("移動式熱點", isOn: $model.settings.mobileHotspotsEnabled)
@@ -206,7 +207,7 @@ struct SettingsView: View {
                 Button("恢復預設值", role: .destructive) { model.resetSettings() }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("提醒類型、提醒距離、超速警示、區間設定（含個別區間容許值）、聲音與 Live Activity 開關都會改回預設；車種、語言、自動巡航、我的照相點、導航畫面樣式、常用地點、路線記錄、行車紀錄開關與檔案不變。")
+                Text("提醒類型、提醒距離、超速警示、區間設定（含個別區間容許值）、聲音與 Live Activity 開關都會改回預設；車種、語言、自動巡航、我的照相點、地圖樣式、測速頁動畫、導航畫面樣式、常用地點、路線記錄、行車紀錄開關與檔案不變。")
             }
             .alert("要現在重新開啟 App 嗎？", isPresented: $showRestartNotice) {
                 Button("立即重新開啟") { restartForLanguage() }
@@ -319,6 +320,46 @@ struct MapStyleSettings: View {
             Text("地圖樣式")
         } footer: {
             Text("前三種只留加油站、停車場和充電站，讓道路比較清楚。導航走過的路段一律顯示灰色。道路顏色和建物由 Apple 決定，App 無法修改。")
+        }
+    }
+}
+
+/// 測速頁背景動畫（2026-12-16 使用者三種都要、預設路面標線）。立即生效，「恢復預設值」不動。
+struct SpeedMotionSettings: View {
+    var selection: Binding<SpeedMotionStyle>? = nil
+
+    var body: some View {
+        if let selection {
+            Self.section(selection)
+        } else {
+            StoredSelection()
+        }
+    }
+
+    // 僅正式畫面建立 AppStorage；截圖使用記憶體 Binding。
+    private struct StoredSelection: View {
+        @AppStorage(AppPreferences.speedMotionStyleKey) private var style = SpeedMotionStyle.defaultStyle
+        var body: some View { SpeedMotionSettings.section($style) }
+    }
+
+    private static func section(_ selection: Binding<SpeedMotionStyle>) -> some View {
+        Section {
+            Picker("測速頁動畫", selection: selection) {
+                ForEach(SpeedMotionStyle.allCases) { style in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(style.title)
+                        Text(style.detail).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .tag(style)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } header: {
+            Text("測速頁動畫")
+        } footer: {
+            Text("開得越快，動畫流得越快。停車、接近照相點、區間測速或超速時會淡出，只留提醒。動畫比較耗電；低耗電模式、手機過熱，或 iPhone 開啟「減少動態效果」時不會播放。")
         }
     }
 }

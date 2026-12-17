@@ -87,10 +87,10 @@ CI 的截圖 `auto`：App／Shared／Widget／`scripts/ci`／`project.yml` 改�
 | 情境 | iOS 26 | iOS 15 |
 |---|---|---|
 | `smoke` | 5 張：啟動、設定、375 pt 照相／區間、過期卡片 | 2 張：啟動、設定 |
-| `gallery` | 橫幅（含導航＋照相 A／B）、窄版／大字、Live Activity、過期、選點、我的照相點、嗶聲滑桿、常用地點與字卡設定、行車紀錄、路線記錄、測速頁與下排按鈕 | 我的照相點 47 張、嗶聲滑桿 6 張、常用地點與字卡設定 14 張、行車紀錄 6 張、路線記錄 8 張、測速頁與下排按鈕 16 張；不載入 Live Activity |
+| `gallery` | 橫幅（含導航＋照相 A／B）、窄版／大字、Live Activity、過期、選點、我的照相點、嗶聲滑桿、常用地點與字卡設定、行車紀錄、路線記錄、測速頁與下排按鈕 | 我的照相點 47 張、嗶聲滑桿 6 張、常用地點與字卡設定 14 張、行車紀錄 6 張、路線記錄 8 張、測速頁與下排按鈕 26 張；不載入 Live Activity |
 | `map` | 展示（含測速頁）、地圖、選點、預覽、新舊地圖 | 對應舊地圖與測速頁 |
 | `search` | 語言候選、搜尋壓測 | 候選、搜尋壓測 |
-| `full` | 157 張；gallery＋map＋search | 112 張；不含內部對照 |
+| `full` | 167 張；gallery＋map＋search | 122 張；不含內部對照 |
 | `styles` | 明確選取才拍 36 張：24 張路線描邊對照＋12 張底圖樣式（淺色／深色／Apple 原樣 × 2D／3D 導航 × 新舊地圖，含灰色已走路段） | 4 張：2 張內部比較＋淺色／深色 2D |
 | `all` | 193 張 | 116 張 |
 | `none` | 只建置，不宣稱畫面驗收 | 同左 |
@@ -210,17 +210,20 @@ iOS 26 導航＋照相對照：`29`／`49`（一般字級）、`33`／`50`（放
 
 ### 測速頁與下排按鈕截圖
 
-兩版共用 `scripts\ci\speed-page-screenshots.sh`，`gallery`／`full`／`all` 各拍 16 張，不增加 smoke。
+兩版共用 `scripts\ci\speed-page-screenshots.sh`，`gallery`／`full`／`all` 各拍 26 張，不增加 smoke。
 `-gallery -gallerySpeedPage` 和 `-gallery -galleryControls` 重用正式元件，資料只在記憶體，不啟動巡航、不讀寫個人資料。
 375 pt 寬；`P` 在 iOS 26 為 `54`，iOS 15 為 `ios15-23`；`T` 為 `normal` 或 `large-text`。字級設定或還原失敗都會報錯。
 
 | 檔名 | 情境 |
 |---|---|
 | `P-speed-情境-normal-375.png` | `cruise`、`camera`、`overspeed`、`section`、`section-fast`、`zero`、`approach`、`tech`、`stopped`；另可用 `ahead` 看未到提醒距離 |
-| `P-speed-情境-large-text-375.png` | `camera`、`section-fast`、`stopped` |
+| `P-motion-動畫-normal-375.png`、`P-motion-動畫-later-normal-375.png` | `road`、`sides`、`stars`、`off`（`-gallerySpeedPage ahead -speedMotion 動畫`，覆寫不儲存），同一次啟動隔一秒各拍一張 |
+| `P-speed-motion-settings-T-375.png` | 設定的「測速頁動畫」選項，記憶體示例 |
+| `P-speed-情境-large-text-375.png` | `camera`、`section-fast`、`stopped`、`motion-settings` |
 | `P-controls-頁-T-375.png` | `idle`：平常、記錄中、導航超速、沒巡航；`more`：更多選單與紅黃牌選取狀態 |
 
 `map`／`full`／`all` 另用 `-demo -speedPage` 在正式頁面拍 `02b-demo-speed-page.png`／`ios15-02b-demo-speed-page.png`。
+動畫只證明有畫、前後兩張不同、沒蓋到文字；`off` 兩張要一樣。流暢度、耗電、淡出過程和「減少動態效果」要實機看。
 看真圖時核對各狀態車速都在螢幕正中央，iPhone 7 放大字不蓋住車速／按鈕，朝向提示、長名稱與取締項目可讀。
 截圖不驗證手勢：須在 iOS 操作核對頁面切換不停止巡航／導航／記錄、更多選單外點只會收起、VoiceOver 不自動收選單，以及預覽暫停倒數與切換車種。
 

@@ -7,6 +7,7 @@ enum AppPreferences {
     static let autoStartCruiseKey = "autoStartCruise"
     static let bannerCombineStyleKey = "bannerCombineStyle"
     static let mapBaseStyleKey = "mapBaseStyle"
+    static let speedMotionStyleKey = "speedMotionStyle"
     static let tripLogEnabledKey = "tripLogEnabled"
 
     static var autoStartCruise: Bool {

@@ -4,6 +4,7 @@ import SwiftUI
 struct SpeedPageView: View {
     let content: SpeedPageContent
     let currentSpeedKmh: Int
+    let motionStyle: SpeedMotionStyle
     let vehicleModeName: String
     let symbol: String?
     let rideStart: Date?
@@ -34,7 +35,12 @@ struct SpeedPageView: View {
             }
             .frame(width: viewport.size.width, height: viewport.size.height)
             .background {
-                (content.isOverspeed ? BannerStyle.overspeed : BannerStyle.dark).ignoresSafeArea()
+                ZStack {
+                    content.isOverspeed ? BannerStyle.overspeed : BannerStyle.dark
+                    SpeedMotionView(style: motionStyle, speedKmh: currentSpeedKmh,
+                                    isAllowed: SpeedPageMotion.isAllowed(content: content, currentSpeedKmh: currentSpeedKmh))
+                }
+                .ignoresSafeArea()
             }
         }
         .foregroundStyle(.white)

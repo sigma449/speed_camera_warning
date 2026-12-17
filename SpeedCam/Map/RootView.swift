@@ -13,6 +13,7 @@ struct RootView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @AppStorage(AppPreferences.bannerCombineStyleKey) private var combineStyle: BannerCombineStyle = BannerCombineStyle.defaultStyle
     @AppStorage(AppPreferences.mapBaseStyleKey) private var storedMapStyle: MapBaseStyle = MapBaseStyle.defaultStyle
+    @AppStorage(AppPreferences.speedMotionStyleKey) private var storedMotionStyle: SpeedMotionStyle = SpeedMotionStyle.defaultStyle
     @State private var placeFeedback: String?
     @StateObject private var follow = MapFollowController()
     @State private var visibleRegion: MKCoordinateRegion?
@@ -173,7 +174,9 @@ struct RootView: View {
         let content = SpeedPageContent(isCruising: model.isCruising, section: model.sectionStatus,
                                        cameraTarget: target, approach: model.sectionApproach,
                                        currentSpeedKmh: speed, settings: model.settings)
-        return SpeedPageView(content: content, currentSpeedKmh: speed, vehicleModeName: model.vehicleMode.displayName,
+        return SpeedPageView(content: content, currentSpeedKmh: speed,
+                             motionStyle: SpeedMotionStyle.resolved(stored: storedMotionStyle),
+                             vehicleModeName: model.vehicleMode.displayName,
                              symbol: target?.camera.symbolName, rideStart: model.rideStart,
                              statusMessage: model.statusMessage, onMap: { setSpeedPage(false) },
                              onStartCruise: { model.startCruise() }, onRideStart: { model.startRide() },
