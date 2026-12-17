@@ -88,6 +88,7 @@ struct RootView: View {
             }
         }
         .task {
+            await runPageSwitchTest()
             // 剛啟動時畫面還沒準備好，太早開 sheet 或改地圖範圍會被系統忽略，稍等一下再做（CI 截圖用的啟動參數）。
             guard model.initialSearchQuery != nil || model.initialMapRegion != nil
                     || model.initialPreviewTarget != nil || model.initialShowSettings
@@ -196,6 +197,20 @@ struct RootView: View {
         }
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
             showSpeedPage = visible
+        }
+    }
+
+    /// 量記憶體用（`-switchPages 秒數`）：一直在測速頁和地圖之間切換，看反覆掛載地圖會不會累積。平常立刻返回。
+    private func runPageSwitchTest() async {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let i = arguments.firstIndex(of: "-switchPages"), i + 1 < arguments.count,
+              let seconds = Double(arguments[i + 1]), (1...60).contains(seconds) else { return }
+        var count = 0
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            setSpeedPage(!showSpeedPage)
+            count += 1
+            uiLog.notice("page switch \(count, privacy: .public)")
         }
     }
 

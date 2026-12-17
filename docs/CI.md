@@ -35,12 +35,21 @@ Linux 準備 ci-data
 | 只產生未簽署 IPA | `gh workflow run build-ipa.yml --repo sigma449/speed_camera_warning --ref REF` |
 | iOS 15 | `gh workflow run ios15-test.yml --repo sigma449/speed_camera_warning --ref REF -f screenshots=full` |
 | 搜尋壓測 | `gh workflow run search-stress.yml --repo sigma449/speed_camera_warning --ref REF -f runs=3` |
+| CPU／記憶體 | `gh workflow run search-stress.yml --repo sigma449/speed_camera_warning --ref REF -f test=performance` |
 | 規劃探索 | `gh workflow run route-probe.yml --repo sigma449/speed_camera_warning --ref REF -f mode=plan -f cases=scripts/ci/route-probe-cases.json` |
 | 1108 replay | `gh workflow run route-probe.yml --repo sigma449/speed_camera_warning --ref REF -f mode=replay -f cases=scripts/ci/route-replay-1108.json` |
 | 1107／隧道 replay | 上列 `cases` 改為 `scripts/ci/route-replay-1107.json`／`scripts/ci/route-replay-tunnels.json` |
 
 獨立 Build IPA／tag 打包明列「不是完整驗收通過」。`plan`／`compare` 不準備相機資料，仍是原本的探索模式，
 允許部分規劃成功；不能據此宣稱 replay 驗收通過。自訂 replay 清單至少執行共通檢查，不冒充三組指定驗收。
+
+### CPU 與記憶體
+
+`performance` 用 Release 版與同輪完整資料，在 iOS 26 與 iPhone 7／iOS 15.5 模擬器沿真實區間路形以約 79 km/h 模擬行駛，
+量地圖、導航、測速頁各動畫、停車、切到背景，以及三段 7 分鐘長跑（地圖、測速頁、每 5 秒切換兩頁）。
+`scripts\ci\performance.py` 讀核心記錄的累計 CPU 時間與 footprint；結果在 `perf-ios26-evidence`／`perf-ios15-evidence` 的
+`performance/`：`performance.md` 總表、每 2 秒樣本、截圖、`leaks`／`vmmap`／`sample` 佐證。
+百分比以 Mac 一個核心為 100%，**只能互相比較與找異常成長，不能換算成 iPhone 的耗電、發熱或流暢度**；沒有門檻，量不到或 App 結束才失敗。
 
 ## 資料完整性與發布契約
 

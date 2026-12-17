@@ -2,7 +2,7 @@
 # 共用工作本體；下載、驗指紋、always 診斷及 artifact 由 caller 負責。
 set -euo pipefail
 
-case "${CI_TASK:?}" in ios26|ios15|ipa|probe|stress) ;; *) echo "::error::未知 macOS 工作"; exit 64 ;; esac
+case "${CI_TASK:?}" in ios26|ios15|ipa|probe|stress|perf-ios26|perf-ios15) ;; *) echo "::error::未知 macOS 工作"; exit 64 ;; esac
 if [[ ! "${CI_LABEL:?}" =~ ^[a-z0-9-]+$ ]]; then
   echo "::error::工作名稱只能包含小寫英數字與連字號"
   exit 64
@@ -35,7 +35,7 @@ xcodegen generate
 CONFIGURATION=Debug
 SDK=iphonesimulator
 DESTINATION='generic/platform=iOS Simulator'
-if [[ "${CI_TASK}" == ios15 || "${CI_TASK}" == ipa ]]; then CONFIGURATION=Release; fi
+if [[ "${CI_TASK}" == ios15 || "${CI_TASK}" == ipa || "${CI_TASK}" == perf-* ]]; then CONFIGURATION=Release; fi
 if [[ "${CI_TASK}" == ipa ]]; then SDK=iphoneos; DESTINATION='generic/platform=iOS'; fi
 COMMAND=(xcodebuild -project SpeedCam.xcodeproj -scheme SpeedCam -configuration "${CONFIGURATION}"
   -sdk "${SDK}" -destination "${DESTINATION}" -derivedDataPath build
@@ -55,6 +55,10 @@ case "${CI_TASK}" in
     ;;
   stress)
     bash scripts/ci/search-stress.sh "${APP_PATH}" "${STRESS_RUNS:-3}"
+    ;;
+  perf-ios26|perf-ios15)
+    if [[ "${CI_TASK}" == perf-ios15 ]]; then bash scripts/ci/install-ios15-runtime.sh; fi
+    python3 scripts/ci/performance.py --system "${CI_TASK#perf-}" --app "${APP_PATH}" --output "${EVIDENCE}/performance"
     ;;
   ipa)
     mkdir -p build/ipa/Payload
