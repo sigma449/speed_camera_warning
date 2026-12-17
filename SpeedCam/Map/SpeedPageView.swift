@@ -38,7 +38,7 @@ struct SpeedPageView: View {
                 ZStack {
                     content.isOverspeed ? BannerStyle.overspeed : BannerStyle.dark
                     SpeedMotionView(style: motionStyle, speedKmh: currentSpeedKmh,
-                                    isAllowed: SpeedPageMotion.isAllowed(content: content, currentSpeedKmh: currentSpeedKmh))
+                                    isShown: SpeedPageMotion.isShown(content: content))
                 }
                 .ignoresSafeArea()
             }

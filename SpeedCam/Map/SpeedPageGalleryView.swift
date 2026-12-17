@@ -51,6 +51,8 @@ struct SpeedPageGalleryView: View {
             return Sample(speed: 0, cruising: false)
         case "cruise":
             return Sample(speed: 62)
+        case "parked":
+            return Sample(speed: 0)
         case "ahead":
             return Sample(speed: 48, target: CameraTarget(camera: camera, distance: 430, phase: .approaching, isOverspeed: false))
         case "camera":

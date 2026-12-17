@@ -12,7 +12,7 @@ capture_speed_page() (
   for text in normal large-text; do
     if [[ "${text}" == normal ]]; then
       size=large
-      scenarios=(cruise camera overspeed section section-fast zero approach tech stopped motion-settings)
+      scenarios=(cruise parked camera overspeed section section-fast zero approach tech stopped motion-settings)
     else
       size=accessibility-large
       scenarios=(camera section-fast stopped motion-settings)

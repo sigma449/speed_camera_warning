@@ -27,39 +27,37 @@ public struct SpeedPageMotion: Equatable, Sendable {
     }
 
     public static let baseWidth = 375.0
-    /// 低於這個車速不播；到 `fullSpeedKmh` 才完全顯示，停停走走時不會一閃一閃。
+    /// 低於這個車速當成停車：動畫停在原地、不淡出，也不會因定位漂移慢慢爬。
     public static let minimumSpeedKmh = 4.0
-    static let fullSpeedKmh = 12.0
     static let maximumSpeedKmh = 140.0
     public static let fadeSeconds = 0.6
+    /// 停車後這段時間內一定已經完全停住，之後可以不再重畫。
+    public static let settleSeconds = 5.0
 
     /// 平滑後的車速。定位每秒才更新一次，直接套用會一頓一頓。
     public private(set) var speedKmh = 0.0
     /// 已經流過的距離：100 km/h 時每秒加 1。
     public private(set) var travel = 0.0
-    private var fade = 0.0
+    /// 淡入淡出的程度（0…1）。
+    public private(set) var opacity = 0.0
 
     public init() {}
 
-    /// 只在沒有提醒要看的時候播：預告、區間、超速和沒巡航都不播。
-    public static func isAllowed(content: SpeedPageContent, currentSpeedKmh: Int) -> Bool {
+    /// 只在沒有提醒要看的時候顯示：預告、區間、超速和沒巡航都淡出。
+    public static func isShown(content: SpeedPageContent) -> Bool {
         (content.kind == .clear || content.kind == .ahead) && !content.isOverspeed
-            && Double(currentSpeedKmh) >= minimumSpeedKmh
     }
 
-    public mutating func advance(seconds: Double, targetSpeedKmh: Double, isPlaying: Bool) {
+    public mutating func advance(seconds: Double, targetSpeedKmh: Double, isShown: Bool) {
         // 回前景或掉格時只補一小段，不一次衝很遠。
         guard seconds.isFinite, seconds > 0 else { return }
         let step = min(0.1, seconds)
-        let target = targetSpeedKmh.isFinite ? min(Self.maximumSpeedKmh, max(0, targetSpeedKmh)) : 0
+        let target = targetSpeedKmh >= Self.minimumSpeedKmh ? min(Self.maximumSpeedKmh, targetSpeedKmh) : 0
         speedKmh += (target - speedKmh) * (1 - exp(-1.5 * step))
+        if target == 0, speedKmh < 0.5 { speedKmh = 0 }
         travel += speedKmh / 100 * step
         let change = step / Self.fadeSeconds
-        fade = isPlaying ? min(1, fade + change) : max(0, fade - change)
-    }
-
-    public var opacity: Double {
-        fade * Self.smoothstep(speedKmh, Self.minimumSpeedKmh, Self.fullSpeedKmh)
+        opacity = isShown ? min(1, opacity + change) : max(0, opacity - change)
     }
 
     // MARK: - 路面標線

@@ -2,9 +2,9 @@ import XCTest
 @testable import SpeedCamCore
 
 final class SpeedPageMotionTests: XCTestCase {
-    private func run(_ motion: inout SpeedPageMotion, seconds: Double, speed: Double, playing: Bool = true) {
+    private func run(_ motion: inout SpeedPageMotion, seconds: Double, speed: Double, shown: Bool = true) {
         for _ in 0..<Int((seconds * 60).rounded()) {
-            motion.advance(seconds: 1.0 / 60, targetSpeedKmh: speed, isPlaying: playing)
+            motion.advance(seconds: 1.0 / 60, targetSpeedKmh: speed, isShown: shown)
         }
     }
 
@@ -33,21 +33,14 @@ final class SpeedPageMotionTests: XCTestCase {
                                 currentSpeedKmh: 48, settings: AlertSettings())
     }
 
-    func testPlaysOnlyWhenThereIsNoReminderToRead() {
-        func allowed(_ content: SpeedPageContent, speed: Int = 48) -> Bool {
-            SpeedPageMotion.isAllowed(content: content, currentSpeedKmh: speed)
+    func testShownOnlyWhenThereIsNoReminderToRead() {
+        XCTAssertTrue(SpeedPageMotion.isShown(content: content()))
+        XCTAssertTrue(SpeedPageMotion.isShown(content: content(phase: .approaching)), "只是偵測到、還沒預告")
+        for hidden in [content(phase: .approaching, overspeed: true), content(phase: .pre), content(phase: .near),
+                       content(approaching: true), content(sectionRemaining: 52), content(sectionRemaining: 0),
+                       content(cruising: false)] {
+            XCTAssertFalse(SpeedPageMotion.isShown(content: hidden), hidden.title)
         }
-        XCTAssertTrue(allowed(content()))
-        XCTAssertTrue(allowed(content(phase: .approaching)), "只是偵測到、還沒預告")
-        XCTAssertFalse(allowed(content(phase: .approaching, overspeed: true)))
-        XCTAssertFalse(allowed(content(phase: .pre)))
-        XCTAssertFalse(allowed(content(phase: .near)))
-        XCTAssertFalse(allowed(content(approaching: true)))
-        XCTAssertFalse(allowed(content(sectionRemaining: 52)))
-        XCTAssertFalse(allowed(content(sectionRemaining: 0)))
-        XCTAssertFalse(allowed(content(cruising: false)))
-        XCTAssertFalse(allowed(content(), speed: 3))
-        XCTAssertFalse(allowed(content(), speed: 0))
     }
 
     func testFlowSpeedIsProportionalToVehicleSpeed() {
@@ -65,37 +58,52 @@ final class SpeedPageMotionTests: XCTestCase {
 
     func testSpeedChangesSmoothlyBetweenLocationUpdates() {
         var motion = moving(speed: 40, seconds: 10)
-        motion.advance(seconds: 1.0 / 60, targetSpeedKmh: 60, isPlaying: true)
+        motion.advance(seconds: 1.0 / 60, targetSpeedKmh: 60, isShown: true)
         XCTAssertLessThan(motion.speedKmh, 41)
         run(&motion, seconds: 3, speed: 60)
         XCTAssertEqual(motion.speedKmh, 60, accuracy: 0.5)
     }
 
-    func testFadesOutQuicklyAndStaysHiddenAtWalkingSpeed() {
+    func testFadesOutQuicklyWhenAReminderAppears() {
         var motion = moving()
-        XCTAssertEqual(motion.opacity, 1, accuracy: 0.001)
-        run(&motion, seconds: SpeedPageMotion.fadeSeconds / 2, speed: 60, playing: false)
+        XCTAssertEqual(motion.opacity, 1)
+        run(&motion, seconds: SpeedPageMotion.fadeSeconds / 2, speed: 60, shown: false)
         XCTAssertEqual(motion.opacity, 0.5, accuracy: 0.05)
-        run(&motion, seconds: SpeedPageMotion.fadeSeconds / 2 + 0.05, speed: 60, playing: false)
+        run(&motion, seconds: SpeedPageMotion.fadeSeconds / 2 + 0.05, speed: 60, shown: false)
         XCTAssertEqual(motion.opacity, 0)
+    }
 
-        XCTAssertEqual(moving(speed: 4, seconds: 20).opacity, 0, accuracy: 0.001)
-        XCTAssertLessThan(moving(speed: 6, seconds: 20).opacity, 0.2, "停停走走時要很淡，不能一閃一閃")
-        XCTAssertEqual(moving(speed: 12, seconds: 20).opacity, 1, accuracy: 0.001)
+    func testStoppingFreezesInPlaceWithoutFading() {
+        var motion = moving(speed: 140, seconds: 10)
+        run(&motion, seconds: SpeedPageMotion.settleSeconds, speed: 0)
+        XCTAssertEqual(motion.speedKmh, 0)
+        XCTAssertEqual(motion.opacity, 1)
+        XCTAssertFalse(motion.roadDashes().isEmpty)
+
+        let parked = motion
+        run(&motion, seconds: 30, speed: 3)
+        XCTAssertEqual(motion, parked, "停車時的定位漂移不能讓動畫慢慢爬")
+        run(&motion, seconds: 1, speed: 30)
+        XCTAssertGreaterThan(motion.travel, parked.travel)
+
+        var opened = SpeedPageMotion()
+        run(&opened, seconds: 1, speed: 0)
+        XCTAssertEqual(opened.opacity, 1, "停車時才打開測速頁也要看得到")
+        XCTAssertEqual(opened.travel, 0)
     }
 
     func testBadOrLongFrameIntervalsDoNotJump() {
         let steady = moving()
         for seconds in [0, -1, Double.nan, .infinity] {
             var motion = steady
-            motion.advance(seconds: seconds, targetSpeedKmh: 60, isPlaying: true)
+            motion.advance(seconds: seconds, targetSpeedKmh: 60, isShown: true)
             XCTAssertEqual(motion, steady)
         }
         var resumed = steady
-        resumed.advance(seconds: 600, targetSpeedKmh: 60, isPlaying: true)
+        resumed.advance(seconds: 600, targetSpeedKmh: 60, isShown: true)
         XCTAssertLessThan(resumed.travel - steady.travel, 0.1)
         var invalid = steady
-        invalid.advance(seconds: 1.0 / 60, targetSpeedKmh: .nan, isPlaying: true)
+        invalid.advance(seconds: 1.0 / 60, targetSpeedKmh: .nan, isShown: true)
         XCTAssertTrue(invalid.speedKmh.isFinite)
         XCTAssertTrue(invalid.travel.isFinite)
     }
@@ -104,7 +112,7 @@ final class SpeedPageMotionTests: XCTestCase {
         var motion = moving()
         for _ in 0..<600 {
             let before = motion.roadDashes()
-            motion.advance(seconds: 1.0 / 60, targetSpeedKmh: 60, isPlaying: true)
+            motion.advance(seconds: 1.0 / 60, targetSpeedKmh: 60, isShown: true)
             let after = motion.roadDashes()
             XCTAssertTrue((2...5).contains(after.count))
             // 最遠那段往下移；換成下一段時才會回到遠處。
@@ -125,7 +133,7 @@ final class SpeedPageMotionTests: XCTestCase {
         var motion = moving()
         for halfHeight in [333.5, 422.0] {
             for _ in 0..<600 {
-                motion.advance(seconds: 1.0 / 60, targetSpeedKmh: 60, isPlaying: true)
+                motion.advance(seconds: 1.0 / 60, targetSpeedKmh: 60, isShown: true)
                 let dots = motion.sideDots(halfHeight: halfHeight)
                 XCTAssertTrue((30...44).contains(dots.count))
                 XCTAssertTrue(dots.contains { $0.x < 0 })
@@ -138,7 +146,7 @@ final class SpeedPageMotionTests: XCTestCase {
             }
         }
         let before = motion.sideDots(halfHeight: 400)
-        motion.advance(seconds: 0.001, targetSpeedKmh: 60, isPlaying: true)
+        motion.advance(seconds: 0.001, targetSpeedKmh: 60, isShown: true)
         let after = motion.sideDots(halfHeight: 400)
         let moved = zip(before, after).filter { $0.x == $1.x || abs($0.x - $1.x) < 1 }
         XCTAssertGreaterThan(moved.count, 30)
@@ -148,7 +156,7 @@ final class SpeedPageMotionTests: XCTestCase {
     func testStarsSpreadOutwardAndStayDimBehindTheHeader() {
         var motion = moving()
         for _ in 0..<600 {
-            motion.advance(seconds: 1.0 / 60, targetSpeedKmh: 60, isPlaying: true)
+            motion.advance(seconds: 1.0 / 60, targetSpeedKmh: 60, isShown: true)
             let dots = motion.starDots()
             XCTAssertTrue((40...150).contains(dots.count))
             for dot in dots {

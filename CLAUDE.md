@@ -97,7 +97,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
   **目前車速固定在螢幕正中央，任何狀態都不能移動**；「超速！」在正上方、速限牌在正下方的固定位置；上半部不加外框：圖示＋類型・高架／平面＋地址（或取締項目）、距離或區間倒數、剩餘距離條；區間的均速／剩餘在副標、建議時速用綠／橘字不用色塊；超速整頁紅。導航中不顯示下一個轉彎，只聽語音。
   內容由 Core `SpeedPageContent` 決定（區間＞已預告照相＞區間預告）；已偵測但未到提醒距離只寫「前方有照相點」、不給距離，避免誤寫「前方沒有照相點」。
   **背景動畫（2026-12-16 使用者看比較圖後要求三種都做、預設路面標線、流動速度跟著時速）**：設定「測速頁動畫」（`SpeedMotionStyle`，`AppPreferences.speedMotionStyleKey`）`road` 路面標線／`sides` 兩側白點／`stars` 星空／`off` 關閉，即時生效、恢復預設值不動；`-speedMotion` 只暫時覆寫。位置、平滑車速與淡出由 Core `SpeedPageMotion` 算（上限140 km/h），App 用 `TimelineView`＋`Canvas` 畫，iOS 17 以上60格、15／16為30格。
-  只在「前方沒有照相點」「前方有照相點（未預告）」且車速≥4時播（12 km/h 才完全顯示）；預告、區間、超速、沒巡航0.6秒淡出後整個移除不再重畫。「減少動態效果」、低耗電模式、手機過熱（`thermalState` serious以上）不播。不蓋車速與速限牌；實際耗電未量。
+  只在「前方沒有照相點」「前方有照相點（未預告）」顯示；**停車（<4 km/h）停在原地、不淡出（2026-12-17 使用者）**，停住5秒後暫停重畫。預告、區間、超速、沒巡航0.6秒淡出後移除（前三種是否保留動畫，使用者看示範後決定）。「減少動態效果」、低耗電模式、手機過熱（`thermalState` serious以上）不播。不蓋車速與速限牌；實際耗電未量。
 - **下排按鈕收合（2026-12-15 使用者：按鈕太多）**：地圖下排只留車速膠囊、搜尋（導航中換「結束導航」）、「更多」；「更多」往上滑出記錄路線／車種／設定，選了、點外面或 5 秒沒操作就收（VoiceOver 不自動收），開著時藏右側相機加號／回中心，導航預覽中打開會暫停倒數。
   **主畫面沒有停止巡航鍵**：靠滑掉 App（實機效果待使用者確認）或設定→巡航→「停止巡航」；沒在巡航時左下才換成綠色「開始巡航」。`AppModel` 必須留在 App 層的 `@StateObject`，放進視窗裡的 view 會在 iOS 回收背景視窗時一起消失、巡航中斷。
 - **地圖選點（第二階段 B）**：17+ `MapFeature`、16 MKMapView的 `selectableMapFeatures`，全版長按任意點、15僅長按。先卡片名稱／地址／原座標，主動作「開始導航」外觀不變、另有中性次要「新增照相點」；按開始導航才進3秒地點／10秒路線預覽，不直導航。導航／預覽禁選點，相機仍詳情、預覽藏相機；開卡停跟隨／自動回中心、藏底部／回中心，只一主動作。反查失敗提示＋log、仍用原座標；取消／改選使舊結果失效。POI／長按／相機分流／清晰度須iOS操作看圖。
@@ -145,7 +145,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - `-galleryUserCameras quick-button|quick-confirmation|quick-navigation|quick-camera|quick-section|unset|unset-edit`：行車按鈕／確認卡（含導航、照相、區間同屏）／速限未設詳情與修改表單；375pt、一般／放大字、iOS15也拍。確認卡示例固定顯示、不啟動定位／反查或倒數，不代表手勢／實播驗收。
 - `-galleryBeepInterval min|default|max`：正式嗶聲滑桿的0.5／5／10秒純記憶體設定示例，375pt一般／放大字，iOS15也拍，不讀寫個人偏好。
 - `-galleryTripLog list|empty|recording`：行車紀錄設定頁記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `TripLogs`。
-- `-gallerySpeedPage cruise|ahead|camera|overspeed|section|section-fast|zero|approach|tech|stopped|motion-settings`：測速頁各狀態／動畫設定，可加 `-speedMotion road|sides|stars|off`；`-galleryControls idle|more`：下排按鈕平常／記錄中／導航超速／沒巡航，及更多選單／選車種。皆375pt記憶體示例，iOS15也拍；`-speedPage`（可配 `-demo`）直接進正式測速頁。
+- `-gallerySpeedPage cruise|parked|ahead|camera|overspeed|section|section-fast|zero|approach|tech|stopped|motion-settings`：測速頁各狀態／動畫設定，可加 `-speedMotion road|sides|stars|off`；`-galleryControls idle|more`：下排按鈕平常／記錄中／導航超速／沒巡航，及更多選單／選車種。皆375pt記憶體示例，iOS15也拍；`-speedPage`（可配 `-demo`）直接進正式測速頁。
 - `-galleryRide recording|summary|list|empty`：路線記錄中（淺灰底模擬淺色地圖）／摘要／清單記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `Rides`。
 - `-gallerySavedPlaces search|assign|card|card-menu|settings|rename|banner-style`：常用地點搜尋／指定／選點卡星號與選單／管理／改名及A／B設定，記憶體示例、不讀寫個人地點或偏好；375pt一般／放大字，iOS15也拍。
 - `-search 文字`／`-typeSearch 文字`：搜尋／約45秒輸刪；`-settings` 設定；`-vehicleMode car|motorcycleRedYellow|motorcycleWhite` 車種覆寫不儲存。

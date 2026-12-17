@@ -47,22 +47,28 @@ enum SpeedMotionStyle: String, CaseIterable, Identifiable {
 struct SpeedMotionView: View {
     let style: SpeedMotionStyle
     let speedKmh: Int
-    /// 畫面上沒有提醒、而且車在走。
-    let isAllowed: Bool
+    /// 畫面上沒有提醒要看。
+    let isShown: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var clock = SpeedMotionClock()
     @State private var isDrawing = false
+    @State private var isPaused = false
     @State private var isPowerLimited = SpeedMotionView.powerLimited
 
-    private var isPlaying: Bool { isAllowed && style != .off && !reduceMotion && !isPowerLimited }
+    private enum Phase { case hidden, resting, moving }
+
+    private var phase: Phase {
+        guard isShown, style != .off, !reduceMotion, !isPowerLimited else { return .hidden }
+        return Double(speedKmh) < SpeedPageMotion.minimumSpeedKmh ? .resting : .moving
+    }
 
     var body: some View {
         ZStack {
             Color.clear
             if isDrawing {
-                TimelineView(.animation(minimumInterval: Self.frameInterval)) { timeline in
-                    let motion = clock.advance(to: timeline.date, speedKmh: speedKmh, isPlaying: isPlaying)
+                TimelineView(.animation(minimumInterval: Self.frameInterval, paused: isPaused)) { timeline in
+                    let motion = clock.advance(to: timeline.date, speedKmh: speedKmh, isShown: phase != .hidden)
                     Canvas { context, size in
                         Self.draw(motion, style: style, in: context, size: size)
                     }
@@ -71,21 +77,32 @@ struct SpeedMotionView: View {
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        // 淡出後整個移除，停車或有提醒時不再重畫。
-        .task(id: isPlaying) {
-            if isPlaying {
+        .task(id: phase) {
+            isPaused = false
+            switch phase {
+            case .moving:
                 isDrawing = true
-                return
+            case .resting:
+                // 停車：畫面留著，完全停住後就不再重畫。
+                isDrawing = true
+                guard await Self.wait(SpeedPageMotion.settleSeconds) else { return }
+                isPaused = true
+            case .hidden:
+                guard await Self.wait(SpeedPageMotion.fadeSeconds + 0.2) else { return }
+                isDrawing = false
+                clock.reset()
             }
-            try? await Task.sleep(nanoseconds: UInt64((SpeedPageMotion.fadeSeconds + 0.2) * 1_000_000_000))
-            guard !Task.isCancelled else { return }
-            isDrawing = false
-            clock.reset()
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
             .receive(on: DispatchQueue.main)) { _ in isPowerLimited = Self.powerLimited }
         .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)
             .receive(on: DispatchQueue.main)) { _ in isPowerLimited = Self.powerLimited }
+    }
+
+    /// 等完回 true；中途換了狀態回 false。
+    private static func wait(_ seconds: Double) async -> Bool {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+        return !Task.isCancelled
     }
 
     /// 低耗電模式或手機過熱時不播。
@@ -148,9 +165,9 @@ private final class SpeedMotionClock {
     private var motion = SpeedPageMotion()
     private var last: Date?
 
-    func advance(to date: Date, speedKmh: Int, isPlaying: Bool) -> SpeedPageMotion {
+    func advance(to date: Date, speedKmh: Int, isShown: Bool) -> SpeedPageMotion {
         if let last {
-            motion.advance(seconds: date.timeIntervalSince(last), targetSpeedKmh: Double(speedKmh), isPlaying: isPlaying)
+            motion.advance(seconds: date.timeIntervalSince(last), targetSpeedKmh: Double(speedKmh), isShown: isShown)
         }
         last = date
         return motion
