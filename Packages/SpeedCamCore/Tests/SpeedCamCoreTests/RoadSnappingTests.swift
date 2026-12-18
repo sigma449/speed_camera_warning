@@ -67,3 +67,53 @@ final class RoadSnappingTests: XCTestCase {
         XCTAssertNotEqual(RoadSnapping.cacheSignature(for: moved), RoadSnapping.cacheSignature(for: movedEnd))
     }
 }
+
+final class SectionSnapQueueTests: XCTestCase {
+    private let center = GeoPoint(lat: 24.95, lon: 121.60)
+
+    private func section(_ id: String, north meters: Double) -> SpeedSection {
+        let start = GeoMath.destination(from: center, bearing: 0, distance: meters)
+        return SpeedSection(id: id, name: id, start: start,
+                            end: GeoMath.destination(from: start, bearing: 0, distance: 1_000),
+                            lengthMeters: 1_000, speedLimit: 70)
+    }
+
+    func testSectionBeingSnappedIsNotQueuedAgainWhenTheMapMoves() {
+        var queue = SectionSnapQueue()
+        let near = section("near-f", north: 500), far = section("far-f", north: 5_000)
+        queue.add(near)
+        queue.add(far)
+        XCTAssertEqual(queue.next(near: center)?.id, "near-f", "近的先做")
+        // 規劃還沒回來時地圖又動了，同一批區間再排一次
+        queue.add(near)
+        queue.add(far)
+        XCTAssertEqual(queue.inFlight, "near-f")
+        XCTAssertEqual(queue.next(near: center)?.id, "far-f")
+        XCTAssertNil(queue.next(near: center), "正在算的那段不能再被排進來")
+    }
+
+    func testFinishedSectionCanBeQueuedAgainAndOtherFinishDoesNotClearIt() {
+        var queue = SectionSnapQueue()
+        let s = section("s-f", north: 100)
+        queue.add(s)
+        _ = queue.next(near: center)
+        queue.finish("other")
+        XCTAssertTrue(queue.contains("s-f"))
+        queue.finish("s-f")
+        XCTAssertFalse(queue.contains("s-f"))
+        // 暫時失敗或快取被清掉時，要能重新排
+        queue.add(s)
+        XCTAssertEqual(queue.next(near: nil)?.id, "s-f")
+        XCTAssertTrue(queue.isEmpty)
+    }
+
+    func testDirectionsOfTheSameSectionAreSnappedSeparately() {
+        var queue = SectionSnapQueue()
+        queue.add(section("a-f", north: 100))
+        queue.add(section("a-r", north: 100))
+        queue.add(section("a-f", north: 100))
+        XCTAssertEqual(queue.next(near: center)?.id, "a-f", "距離相同時依 id 排，結果固定")
+        XCTAssertEqual(queue.next(near: center)?.id, "a-r")
+        XCTAssertNil(queue.next(near: center))
+    }
+}
