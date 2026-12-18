@@ -55,6 +55,8 @@ Linux 準備 ci-data
   腳本會等機器閒下來、等貼路做完才量其他情境，導航前後各量一次確認沒有順序影響。
 - `test=performance-map` 只量地圖：等貼路做完後比車頭朝上／北方朝上、反向沒有區間、導航，每項附 10 秒 `sample` 與當下最忙的程序（`*-top.txt`）。
 - `simctl location start` 不給可用的行車方向，App 只在模擬器版用前後兩點補上（`LocationProvider`，實機不編譯），才跑得到區間倒數與朝前的地圖。
+- iOS 26 另建一台全新模擬器量：映像檔內建的那台每秒約 10 次「Failed to get a device identity」，整台機器一直滿載（2026-12-17／18 三輪都有）。
+  全新的剛開機仍有 `diagnosticd`／`apsd` 等系統程序在忙，機器忙時 log 會印「最忙的程序」；iOS 26 地圖的數字仍偏高、會忽高忽低，判讀時對照整機忙碌與 `*-sample.txt`。
 
 ## 資料完整性與發布契約
 
