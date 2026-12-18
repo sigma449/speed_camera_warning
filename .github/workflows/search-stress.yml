@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       test:
-        description: search 反覆搜尋；performance 量 CPU 與記憶體
+        description: search 反覆搜尋；performance 量 CPU 與記憶體；performance-map 只比地圖的跟隨方式與區間倒數
         type: choice
-        options: [search, performance]
+        options: [search, performance, performance-map]
         default: search
       runs:
         description: 搜尋重複幾次
@@ -33,7 +33,7 @@ jobs:
       runs: ${{ inputs.runs }}
       print-screenshots: ${{ inputs.print-screenshots }}
   data:
-    if: inputs.test == 'performance'
+    if: startsWith(inputs.test, 'performance')
     uses: ./.github/workflows/_prepare-data.yml
   performance:
     needs: [data]
@@ -43,6 +43,6 @@ jobs:
         system: [ios26, ios15]
     uses: ./.github/workflows/_macos.yml
     with:
-      task: perf-${{ matrix.system }}
-      label: perf-${{ matrix.system }}
+      task: perf-${{ matrix.system }}${{ inputs.test == 'performance-map' && '-map' || '' }}
+      label: perf-${{ matrix.system }}${{ inputs.test == 'performance-map' && '-map' || '' }}
       manifest-sha: ${{ needs.data.outputs.manifest-sha }}

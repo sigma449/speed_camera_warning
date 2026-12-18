@@ -23,23 +23,32 @@ MB = 1024 * 1024
 SNAP_LIMIT = 12 * 60
 SECTION = "auto-台61-148.1-156.4"  # 8.3 公里，Apple 一次就規劃得出同向路線
 
-# 名稱、說明、啟動參數、車速（None 不動）、量幾秒、是否做洩漏檢查
+# 名稱、說明、啟動參數、車速（None 不動）、量幾秒、是否做洩漏檢查；最後一欄可指定地圖跟隨方式、反向行駛
 ROAD = ["-speedPage", "-speedMotion", "road"]
 SCENARIOS = [
-    ("first-launch", "第一次啟動（區間貼路中）", [], SPEED, 300, False),
-    ("map-idle", "地圖，沒巡航、靜止", ["-autoStartCruise", "NO"], None, 40, False),
-    ("map-cruise", "地圖巡航", [], SPEED, 60, False),
-    ("navigation", "導航", ["-previewTo", "{end},路線終點"], SPEED, 60, False),
-    ("speed-off", "測速頁，動畫關閉", ["-speedPage", "-speedMotion", "off"], SPEED, 40, False),
-    ("speed-road", "測速頁，路面標線", ROAD, SPEED, 40, False),
-    ("speed-sides", "測速頁，兩側白點", ["-speedPage", "-speedMotion", "sides"], SPEED, 40, False),
-    ("speed-stars", "測速頁，星空", ["-speedPage", "-speedMotion", "stars"], SPEED, 40, False),
-    ("speed-parked", "測速頁，停車（路面標線）", ROAD, CRAWL, 40, False),
-    ("speed-background", "測速頁巡航中切到別的 App", ROAD, SPEED, 40, False),
-    ("long-map", "地圖巡航 5 分鐘", [], SPEED, 300, True),
-    ("long-speed", "測速頁路面標線 5 分鐘", ROAD, SPEED, 300, True),
-    ("long-switch", "每 5 秒切換測速頁／地圖", ["-switchPages", "5"], SPEED, 300, True),
-    ("navigation-again", "導航（再量一次）", ["-previewTo", "{end},路線終點"], SPEED, 60, False),
+    ("first-launch", "第一次啟動（區間貼路中）", [], SPEED, 300, False, {}),
+    ("map-idle", "地圖，沒巡航、靜止", ["-autoStartCruise", "NO"], None, 40, False, {}),
+    ("map-cruise", "地圖巡航", [], SPEED, 60, False, {}),
+    ("navigation", "導航", ["-previewTo", "{end},路線終點"], SPEED, 60, False, {}),
+    ("speed-off", "測速頁，動畫關閉", ["-speedPage", "-speedMotion", "off"], SPEED, 40, False, {}),
+    ("speed-road", "測速頁，路面標線", ROAD, SPEED, 40, False, {}),
+    ("speed-sides", "測速頁，兩側白點", ["-speedPage", "-speedMotion", "sides"], SPEED, 40, False, {}),
+    ("speed-stars", "測速頁，星空", ["-speedPage", "-speedMotion", "stars"], SPEED, 40, False, {}),
+    ("speed-parked", "測速頁，停車（路面標線）", ROAD, CRAWL, 40, False, {}),
+    ("speed-background", "測速頁巡航中切到別的 App", ROAD, SPEED, 40, False, {}),
+    ("long-map", "地圖巡航 5 分鐘", [], SPEED, 300, True, {}),
+    ("long-speed", "測速頁路面標線 5 分鐘", ROAD, SPEED, 300, True, {}),
+    ("long-switch", "每 5 秒切換測速頁／地圖", ["-switchPages", "5"], SPEED, 300, True, {}),
+    ("navigation-again", "導航（再量一次）", ["-previewTo", "{end},路線終點"], SPEED, 60, False, {}),
+]
+
+# 只看地圖：iOS 26 的地圖巡航有時吃滿一個核心，分開比車頭朝上／北方朝上、有沒有區間倒數。都等貼路做完才量。
+MAP_SCENARIOS = [
+    ("map-heading", "地圖巡航，車頭朝上（區間倒數中）", [], SPEED, 60, False, {"mode": "headingUp"}),
+    ("map-north", "地圖巡航，北方朝上（區間倒數中）", [], SPEED, 60, False, {"mode": "northUp"}),
+    ("map-reverse", "地圖巡航，車頭朝上，反向（沒有區間）", [], SPEED, 60, False, {"reverse": True}),
+    ("navigation", "導航（區間倒數中）", ["-previewTo", "{end},路線終點"], SPEED, 60, False, {}),
+    ("map-heading-again", "地圖巡航，車頭朝上（再量一次）", [], SPEED, 60, False, {"mode": "headingUp"}),
 ]
 
 USAGE_FIELDS = """user system idle_wakeups interrupt_wakeups pageins wired resident footprint start exit
@@ -220,17 +229,35 @@ def write_report(output, report, failures):
              "| 情境 | CPU 平均／P95 % | 畫面服務 % | 整機忙碌 % | 記憶體 起／迄／最高 MB | 成長 MB/分（全程／最後三分之一） | 洩漏 |",
              "|---|---|---|---|---|---|---|"]
     for row in report["results"].values():
+        if "cpuPercent" not in row:
+            continue
         leak = row.get("leaks")
         lines.append(f"| {row['title']} | {row['cpuPercent']}／{row['cpuPercentP95']} | {row['renderPercent']} "
                      f"| {row['hostBusyPercent']} "
                      f"| {row['memoryStartMB']}／{row['memoryEndMB']}／{row['memoryMaxMB']} "
                      f"| {row['memorySlopeMBPerMinute']}／{row['memorySlopeLastThirdMBPerMinute']} "
                      f"| {str(leak['count']) + ' 個、' + str(leak['bytes']) + ' B' if leak else '—'} |")
-    if snapped := report["results"].get("first-launch", {}).get("snapped"):
+    results = report["results"]
+    if snapped := (results.get("first-launch") or results.get("warm-up") or {}).get("snapped"):
         lines += ["", f"區間貼路：啟動後 {snapped['seconds']} 秒時完成 {snapped['count']}／{snapped['sections']} 段。"]
     text = "\n".join(lines) + "\n"
     (output / "performance.md").write_text(text, encoding="utf-8")
     return text
+
+
+def warm_up(device, route, section, sections, report):
+    """先開一次 App 等區間貼路做完（不量），之後改走 Apple 貼齊的車道。"""
+    device.stop()
+    device.simctl("location", "start", f"--speed={SPEED}", "--interval=1", *[f"{a:.6f},{b:.6f}" for a, b in route])
+    started = time.monotonic()
+    device.launch([])
+    while len(device.snapped_paths()) < sections and time.monotonic() - started < SNAP_LIMIT:
+        time.sleep(5)
+    snapped = device.snapped_paths()
+    report["results"]["warm-up"] = {"title": "區間貼路（不量）", "snapped": {
+        "count": len(snapped), "sections": sections, "seconds": round(time.monotonic() - started)}}
+    print(f"貼路完成 {len(snapped)}／{sections} 段，{time.monotonic() - started:.0f} 秒", flush=True)
+    return snapped.get(section) or route
 
 
 def main():
@@ -238,6 +265,7 @@ def main():
     parser.add_argument("--system", choices=["ios26", "ios15"], required=True)
     parser.add_argument("--app", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--set", choices=["full", "map"], default="full")
     options = parser.parse_args()
     options.output.mkdir(parents=True, exist_ok=True)
     database = json.loads(Path("SpeedCam/Resources/cameras.json").read_text(encoding="utf-8"))
@@ -251,14 +279,19 @@ def main():
     failures = []
 
     wait_until_quiet(420)
+    scenarios = SCENARIOS
+    if options.set == "map":
+        scenarios = MAP_SCENARIOS
+        route = warm_up(device, route, section, len(database["sections"]), report)
 
-    for name, title, arguments, speed, seconds, deep in SCENARIOS:
+    for name, title, arguments, speed, seconds, deep, extra in scenarios:
         print(f"== {name}：{title}", flush=True)
         try:
             device.stop()
             device.simctl("location", "clear")
             wait_until_quiet(30)
-            points = [f"{lat:.6f},{lon:.6f}" for lat, lon in route]
+            points = [f"{lat:.6f},{lon:.6f}" for lat, lon in (route[::-1] if extra.get("reverse") else route)]
+            device.simctl("spawn", "defaults", "write", BUNDLE, "mapFollowMode", "-string", extra.get("mode", "headingUp"))
             if speed:
                 device.simctl("location", "start", f"--speed={speed}", "--interval=1", *points)
             else:
@@ -286,9 +319,12 @@ def main():
                 found = re.search(r"(\d+) leaks? for (\d+) total leaked bytes", leaks)
                 row["leaks"] = {"count": int(found[1]), "bytes": int(found[2])} if found else None
                 tool(options.output / f"{name}-vmmap.txt", "vmmap", "--summary", str(pid))
-            if name in ("map-cruise", "navigation", "speed-off", "speed-road", "long-switch",
-                        "navigation-again"):
-                tool(options.output / f"{name}-sample.txt", "sample", str(pid), "5")
+            (options.output / f"{name}-top.txt").write_text(
+                subprocess.run(["ps", "-Ao", "pcpu,pid,comm", "-r"], capture_output=True, text=True).stdout[:3000],
+                encoding="utf-8")
+            if options.set == "map" or name in ("map-cruise", "navigation", "speed-off", "speed-road", "long-switch",
+                                                "navigation-again"):
+                tool(options.output / f"{name}-sample.txt", "sample", str(pid), "10" if options.set == "map" else "5")
             if name == "first-launch":
                 # 其餘情境要在貼路做完之後量，否則分不出是貼路還是平常的用量；之後改走 Apple 貼齊的車道。
                 while len(device.snapped_paths()) < len(database["sections"]) and time.monotonic() - launched < SNAP_LIMIT:
