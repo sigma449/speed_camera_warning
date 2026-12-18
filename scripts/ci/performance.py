@@ -157,6 +157,10 @@ def wait_until_quiet(limit):
         busy = (after[0] - before[0]) / max(1, after[1] - before[1]) * 100
         quiet = quiet + 1 if busy < 30 else 0
     print(f"等了 {time.monotonic() - start:.0f} 秒，整機忙碌 {busy:.0f}%", flush=True)
+    if busy >= 30:
+        top = subprocess.run(["ps", "-Ao", "pcpu,comm", "-r"], capture_output=True, text=True).stdout.splitlines()
+        print("  最忙的程序：" + "；".join(" ".join(line.split()[:1] + [line.split("/")[-1][:40]]) for line in top[1:7]),
+              flush=True)
 
 
 def run(*command, timeout=120):
@@ -174,12 +178,18 @@ class Simulator:
                             "com.apple.CoreSimulator.SimRuntime.iOS-15-5").strip()
             self.name = "iPhone 7／iOS 15.5"
         else:
-            devices = json.loads(run("xcrun", "simctl", "list", "devices", "available", "-j"))["devices"]
-            found = [(tuple(map(int, m.groups())), d["udid"], d["name"]) for runtime, items in devices.items()
-                     if (m := re.search(r"iOS-(\d+)-(\d+)", runtime)) and int(m.group(1)) >= 26
-                     for d in items if d["name"].startswith("iPhone") and "Pro Max" not in d["name"]]
-            version, self.udid, name = max(found, key=lambda item: item[0])
-            self.name = f"{name}／iOS {version[0]}.{version[1]}"
+            # 映像檔內建的 iOS 26 模擬器每秒約 10 次「Failed to get a device identity」，整台機器一直很忙
+            # （2026-12-17／18 三輪都有）；另建一台全新的，和 iOS 15 一樣。
+            listing = json.loads(run("xcrun", "simctl", "list", "-j"))
+            runtimes = [(tuple(map(int, m.groups())), r["identifier"]) for r in listing["runtimes"]
+                        if r.get("isAvailable") and (m := re.search(r"iOS-(\d+)-(\d+)$", r["identifier"]))
+                        and int(m.group(1)) >= 26]
+            version, runtime = max(runtimes)
+            kinds = [(int(m.group(1)), d["identifier"], d["name"]) for d in listing["devicetypes"]
+                     if (m := re.fullmatch(r"iPhone (\d+) Pro", d["name"]))]
+            _, kind, name = max(kinds)
+            self.udid = run("xcrun", "simctl", "create", "Performance iPhone", kind, runtime).strip()
+            self.name = f"{name}（全新）／iOS {version[0]}.{version[1]}"
         self.simctl("boot")
         run("xcrun", "simctl", "bootstatus", self.udid, "-b", timeout=600)
         self.simctl("install", app, timeout=300)
@@ -193,7 +203,11 @@ class Simulator:
 
     def snapped_paths(self):
         """App 已經算好的貼路路形（區間 id → 點列；規劃不出來的是空的）。"""
-        container = run("xcrun", "simctl", "get_app_container", self.udid, BUNDLE, "data").strip()
+        try:
+            container = run("xcrun", "simctl", "get_app_container", self.udid, BUNDLE, "data").strip()
+        except (RuntimeError, subprocess.TimeoutExpired) as error:
+            print(f"暫時讀不到貼路結果：{error}", flush=True)
+            return {}
         file = Path(container) / "Library/Application Support/snappedSectionPaths.v2.json"
         if not file.exists():
             return {}
