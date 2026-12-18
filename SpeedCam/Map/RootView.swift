@@ -81,6 +81,7 @@ struct RootView: View {
             Text("請到「設定 → 隱私權與安全性 → 定位服務」允許「測速地圖」使用你的位置。")
         }
         .onAppear {
+            model.setSpeedPageVisible(showSpeedPage)
             uiLog.notice("RootView appeared; search=\(model.initialSearchQuery ?? "-", privacy: .public) region=\(model.initialMapRegion != nil, privacy: .public)")
             if model.demoMode {
                 follow.setInitial(region: MKCoordinateRegion(center: CameraStore.demoOrigin.coordinate,
@@ -198,6 +199,7 @@ struct RootView: View {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
             showSpeedPage = visible
         }
+        model.setSpeedPageVisible(visible)
     }
 
     /// 量記憶體用（`-switchPages 秒數`）：一直在測速頁和地圖之間切換，看反覆掛載地圖會不會累積。平常立刻返回。

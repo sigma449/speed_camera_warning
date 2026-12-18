@@ -79,6 +79,16 @@ public enum TripLog {
         event(time, "baro", "rel=\(number(relativeAltitude, 2)) kPa=\(number(pressureKPa, 3))")
     }
 
+    /// App 自己的 CPU（一個核心為 100%）、記憶體（MB）與當下狀態；讀不到的值留空。
+    public static func row(time: Date, resources r: ResourceSample) -> String {
+        func flag(_ value: Bool?) -> String { value.map { $0 ? "1" : "0" } ?? "" }
+        let parts = ["cpu=\(number(r.cpuPercent, 1))", "mem=\(number(r.footprintMB, 1))", "avail=\(number(r.availableMB, 0))",
+                     "thermal=\(r.thermal)", "lowPower=\(flag(r.lowPower))", "battery=\(number(r.batteryLevel, 2))",
+                     "charging=\(flag(r.charging))", "bright=\(number(r.brightness, 2))", "screen=\(r.screen)",
+                     "nav=\(flag(r.navigating))", "follow=\(r.followMode ?? "")"]
+        return event(time, "perf", parts.joined(separator: " "))
+    }
+
     /// iOS 15 起系統融合 GPS 與氣壓的絕對高度（公尺）；acc 為精確度、prec 為解析度（公尺）。
     public static func row(time: Date, absoluteAltitude: Double, accuracy: Double, precision: Double) -> String {
         event(time, "alt", "alt=\(number(absoluteAltitude, 2)) acc=\(number(accuracy, 2)) prec=\(number(precision, 2))")

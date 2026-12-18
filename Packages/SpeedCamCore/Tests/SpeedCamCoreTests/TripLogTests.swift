@@ -64,4 +64,57 @@ final class TripLogTests: XCTestCase {
         XCTAssertEqual(TripLog.row(time: time, camera: .overspeedStarted(limit: 40, speedKmh: .nan)),
                        "\(stamp),camera,,,,,,,overspeedStarted limit=40 speed=")
     }
+
+    func testResourceRowKeepsAllFieldsOnOneUnquotedColumn() {
+        let sample = ResourceSample(cpuPercent: 23.456, footprintMB: 187.26, availableMB: 1834.6, thermal: "fair",
+                                    lowPower: false, batteryLevel: 0.85, charging: true, brightness: 0.8,
+                                    screen: "speed", navigating: true, followMode: "headingUp")
+        XCTAssertEqual(TripLog.row(time: time, resources: sample),
+                       "\(stamp),perf,,,,,,,cpu=23.5 mem=187.3 avail=1835 thermal=fair lowPower=0 battery=0.85 "
+                       + "charging=1 bright=0.80 screen=speed nav=1 follow=headingUp")
+    }
+
+    func testResourceRowLeavesUnknownValuesEmpty() {
+        let sample = ResourceSample(cpuPercent: nil, footprintMB: .nan, availableMB: nil, thermal: "nominal",
+                                    lowPower: true, batteryLevel: nil, charging: nil, brightness: nil,
+                                    screen: "background", navigating: false, followMode: nil)
+        XCTAssertEqual(TripLog.row(time: time, resources: sample),
+                       "\(stamp),perf,,,,,,,cpu= mem= avail= thermal=nominal lowPower=1 battery= "
+                       + "charging= bright= screen=background nav=0 follow=")
+    }
+}
+
+final class CPUUsageMeterTests: XCTestCase {
+    func testFirstReadingOnlySetsBaseline() {
+        var meter = CPUUsageMeter()
+        XCTAssertNil(meter.percent(cpuSeconds: 5, uptime: 100))
+        XCTAssertEqual(meter.percent(cpuSeconds: 7.5, uptime: 110)!, 25, accuracy: 1e-9)
+        // 多核心同時忙可以超過 100%。
+        XCTAssertEqual(meter.percent(cpuSeconds: 22.5, uptime: 120)!, 150, accuracy: 1e-9)
+    }
+
+    func testTooShortIntervalKeepsBaseline() {
+        var meter = CPUUsageMeter()
+        _ = meter.percent(cpuSeconds: 1, uptime: 10)
+        XCTAssertNil(meter.percent(cpuSeconds: 1.1, uptime: 10.2))
+        XCTAssertEqual(meter.percent(cpuSeconds: 2, uptime: 20)!, 10, accuracy: 1e-9)
+    }
+
+    func testInvalidReadingsDoNotReplaceBaseline() {
+        var meter = CPUUsageMeter()
+        _ = meter.percent(cpuSeconds: 1, uptime: 10)
+        XCTAssertNil(meter.percent(cpuSeconds: .nan, uptime: 15))
+        XCTAssertNil(meter.percent(cpuSeconds: 2, uptime: .infinity))
+        XCTAssertNil(meter.percent(cpuSeconds: -1, uptime: 15))
+        XCTAssertEqual(meter.percent(cpuSeconds: 3, uptime: 20)!, 20, accuracy: 1e-9)
+    }
+
+    func testBackwardsReadingRestartsBaseline() {
+        var meter = CPUUsageMeter()
+        _ = meter.percent(cpuSeconds: 10, uptime: 100)
+        XCTAssertNil(meter.percent(cpuSeconds: 4, uptime: 110))
+        XCTAssertEqual(meter.percent(cpuSeconds: 5, uptime: 120)!, 10, accuracy: 1e-9)
+        XCTAssertNil(meter.percent(cpuSeconds: 6, uptime: 90))
+        XCTAssertEqual(meter.percent(cpuSeconds: 7, uptime: 100)!, 10, accuracy: 1e-9)
+    }
 }

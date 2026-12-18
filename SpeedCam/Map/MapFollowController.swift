@@ -43,11 +43,15 @@ final class MapFollowController: ObservableObject {
     /// 導航預覽中不自動回到目前位置。
     private var autoRecenterSuspended = false
 
-    private static let modeKey = "mapFollowMode"
+    static let modeKey = "mapFollowMode"
+
+    /// 存下來的跟隨方式，沒有設定過是車頭朝上（行車紀錄也用這個判斷）。
+    static var savedMode: MapFollowMode {
+        UserDefaults.standard.string(forKey: modeKey).flatMap(MapFollowMode.init(rawValue:)) ?? .headingUp
+    }
 
     init() {
-        let saved = UserDefaults.standard.string(forKey: Self.modeKey).flatMap(MapFollowMode.init(rawValue:))
-        let mode = saved ?? .headingUp
+        let mode = Self.savedMode
         self.mode = mode
         move(to: .userLocation(followsHeading: mode.rotatesWithHeading), animated: false)
     }

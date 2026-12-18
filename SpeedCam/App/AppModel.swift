@@ -33,6 +33,9 @@ final class AppModel: ObservableObject {
     @Published private(set) var tripLogEnabled = false
     let tripRecorder = TripRecorder()
     private let barometer = BarometerRecorder()
+    private let resources = ResourceRecorder()
+    /// 目前是不是在測速頁（RootView 告知；只給行車紀錄用，不發布、不重畫）。
+    private var speedPageVisible = false
     private var tripLogStartsOnNextRecord = false
     let rideRecorder = RideRecorder()
     /// 使用者按「記錄」的時間；nil 表示沒有在記錄路線。
@@ -454,15 +457,24 @@ final class AppModel: ObservableObject {
         if enabled { barometer.requestPermissionIfNeeded() } else { stopTripLog() }
     }
 
-    /// 行車紀錄與氣壓計一起開關；氣壓只寫進紀錄，不影響提醒。
+    /// 行車紀錄、氣壓計與 App 資源用量一起開關；都只寫進紀錄，不影響提醒。
     private func startTripLog() {
         tripRecorder.start(dataGeneratedAt: database.generatedAt)
         barometer.start(recorder: tripRecorder)
+        resources.start()
     }
 
     private func stopTripLog() {
+        resources.stop()
         barometer.stop()
         tripRecorder.stop()
+    }
+
+    /// RootView 切換測速頁／地圖時呼叫；行車紀錄開著時記下切換時間。
+    func setSpeedPageVisible(_ visible: Bool) {
+        guard visible != speedPageVisible else { return }
+        speedPageVisible = visible
+        if tripLogEnabled { tripRecorder.record(note: "page \(visible ? "speed" : "map")") }
     }
 
     private func recordTrip(fix: VehicleFix?, time: Date, section: SectionResult?, camera: CameraAlertResult?) {
@@ -472,6 +484,8 @@ final class AppModel: ObservableObject {
             startTripLog()
         }
         tripRecorder.record(fix: fix, time: time, sections: section?.events ?? [], cameras: camera?.events ?? [])
+        resources.recordIfDue(to: tripRecorder, time: time,
+                              context: .init(speedPageVisible: speedPageVisible, navigating: route != nil))
     }
 
     // MARK: 路線記錄（使用者按「記錄」）
