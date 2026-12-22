@@ -362,7 +362,8 @@ struct RideDetailScreen: View {
                 }
                 // 舊紀錄或判斷方法更新後第一次打開才算，算完存進摘要，下次直接顯示
                 do {
-                    expressways = .done(try await recorder.expressways(for: entry))
+                    let analysis = try await recorder.expressways(for: entry)
+                    expressways = .done(analysis)
                 } catch {
                     expressways = .failed(error.localizedDescription)
                 }
@@ -515,7 +516,7 @@ private struct RideMap: UIViewRepresentable {
         let path = points.map(\.point.coordinate)
         if let first = path.first, let last = path.last {
             let line = MKPolyline(coordinates: path, count: path.count)
-            context.coordinator.styles[ObjectIdentifier(line)] = (RideRouteStyle.surface, 5)
+            context.coordinator.styles[ObjectIdentifier(line)] = Style(color: RideRouteStyle.surface, width: 5)
             map.addOverlay(line)
             map.addAnnotations([End(title: "起點", coordinate: first), End(title: "終點", coordinate: last)])
             container.route = line.boundingMapRect
@@ -561,8 +562,8 @@ private struct RideMap: UIViewRepresentable {
                 guard coordinates.count >= 2 else { continue }
                 let casing = MKPolyline(coordinates: coordinates, count: coordinates.count)
                 let line = MKPolyline(coordinates: coordinates, count: coordinates.count)
-                coordinator.styles[ObjectIdentifier(casing)] = (.white, 10)
-                coordinator.styles[ObjectIdentifier(line)] = (RideRouteStyle.color(freeway: part.isFreeway), 6)
+                coordinator.styles[ObjectIdentifier(casing)] = Style(color: .white, width: 10)
+                coordinator.styles[ObjectIdentifier(line)] = Style(color: RideRouteStyle.color(freeway: part.isFreeway), width: 6)
                 casings.append(casing)
                 lines.append(line)
             }
@@ -614,6 +615,11 @@ private struct RideMap: UIViewRepresentable {
         }
     }
 
+    struct Style {
+        let color: UIColor
+        let width: CGFloat
+    }
+
     final class Badge: NSObject, MKAnnotation {
         let number: Int
         let coordinate: CLLocationCoordinate2D
@@ -625,7 +631,7 @@ private struct RideMap: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, MKMapViewDelegate {
-        var styles: [ObjectIdentifier: (color: UIColor, width: CGFloat)] = [:]
+        var styles: [ObjectIdentifier: Style] = [:]
         var segmentOverlays: [MKPolyline] = []
         var badges: [Badge] = []
         var drawn: String?
@@ -634,7 +640,7 @@ private struct RideMap: UIViewRepresentable {
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             guard let line = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
             let renderer = MKPolylineRenderer(polyline: line)
-            let style = styles[ObjectIdentifier(line)] ?? (RideRouteStyle.surface, 5)
+            let style = styles[ObjectIdentifier(line)] ?? Style(color: RideRouteStyle.surface, width: 5)
             renderer.strokeColor = style.color
             renderer.lineWidth = style.width
             renderer.lineCap = .round

@@ -205,7 +205,7 @@ public enum ExpresswayDetector {
             let near = info[q]
             guard !near.xName.isEmpty, !near.xLink, !near.xName.contains("_"),
                   near.xName != "trunk", near.xName != "motorway" else { continue }
-            counts[near.xName, default: (0, q)].count += 1
+            counts[near.xName, default: (count: 0, first: q)].count += 1
         }
         let names = counts.sorted { $0.value.count != $1.value.count ? $0.value.count > $1.value.count : $0.value.first < $1.value.first }
             .prefix(2).map(\.key)
