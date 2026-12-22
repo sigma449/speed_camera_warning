@@ -26,7 +26,8 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
         assert not any("-route-" in path.name or "3d" in path.name for path in images)
         assert not any(path.name == demo_speed or path.name.startswith(f"{speed_prefix}-") for path in images)
     elif profile == "full":
-        assert len(images) == (123 if ios15 else 168)
+        # 路線記錄快速道路・高架（2026-12-22）：設定＋5 個捲到該區塊的情境 × 2 種字級
+        assert len(images) == (135 if ios15 else 180)
         assert (tmp_path / "screenshots" / demo_speed).exists()
         assert not any(path.name.startswith(("35-", "36-", "37-", "38-", "ios15-14-", "ios15-16-")) for path in images)
         prefix = "ios15-17-user-camera" if entry == "ios15-run.sh" else "47-user-camera"
