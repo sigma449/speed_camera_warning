@@ -138,7 +138,7 @@ final class RideRecorder {
     }
 
     /// 這趟走了哪幾段國道／快速道路／高架。已經算過（同一版判斷方法）就直接回傳，否則現在算並存進摘要 JSON。
-    /// 全台路網要讀約 1 秒、判斷本身依長度約 1 秒內，所以在讀取用的背景佇列做，不擋住畫面。
+    /// 要讀整份全台路網，所以在讀取用的背景佇列做，不擋住畫面（CI Linux 讀路網加算三條路線共約 0.8 秒，手機未量）。
     func expressways(for entry: RideEntry) async throws -> ExpresswayAnalysis {
         try await reading {
             var summary = (try? self.storedSummary(for: entry.url)) ?? entry.summary

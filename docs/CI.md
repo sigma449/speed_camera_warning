@@ -219,7 +219,7 @@ iOS 26 導航＋照相對照：`29`／`49`（一般字級）、`33`／`50`（放
 ### 路線記錄截圖
 
 兩版共用 `scripts\ci\ride-screenshots.sh`，`gallery`／`full`／`all` 各拍 8 張。
-`-gallery -galleryRide recording|summary|list|empty|settings` 只用記憶體假資料，不讀寫 `Application Support\Rides`；`summary`、`summary-blue`、`summary-gps`、`summary-computing`、`summary-none` 再加 `-galleryMiddle` 捲到「快速道路・高架」，檔名多 `-middle`。
+`-gallery -galleryRide recording|summary|list|empty|settings` 只用記憶體假資料，不讀寫 `Application Support\Rides`；`summary`、`summary-blue`、`summary-gps`、`summary-selected`（點一段放大）、`summary-dark`（深色地圖）、`summary-computing`、`summary-none` 再加 `-galleryMiddle` 捲到「快速道路・高架」，檔名多 `-middle`。
 檔名 `P-情境-T-375.png`：`P` 在 iOS 26 是 `53-ride`，iOS 15 是 `ios15-22-ride`；`T` 是 `normal` 或 `large-text`。
 `recording` 看計時、切換提示和右側按鈕有沒有互相擠壓；`summary` 看地圖線與起終點、數字不截斷、G 值標「估計」；
 `list`／`empty` 看每趟日期、距離、時間、最高車速與空清單說明。不證明實際記錄、存檔或確認選單，須實機確認。

@@ -149,7 +149,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - `-galleryBeepInterval min|default|max`：正式嗶聲滑桿的0.5／5／10秒純記憶體設定示例，375pt一般／放大字，iOS15也拍，不讀寫個人偏好。
 - `-galleryTripLog list|empty|recording`：行車紀錄設定頁記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `TripLogs`。
 - `-gallerySpeedPage cruise|parked|ahead|camera|overspeed|section|section-fast|zero|approach|tech|stopped|motion-settings`：測速頁各狀態／動畫設定，可加 `-speedMotion road|sides|stars|off`；`-galleryControls idle|more`：下排按鈕平常／記錄中／導航超速／沒巡航，及更多選單／選車種。皆375pt記憶體示例，iOS15也拍；`-speedPage`（可配 `-demo`）直接進正式測速頁。
-- `-galleryRide recording|summary|list|empty|settings`：路線記錄中（淺灰底模擬淺色地圖）／摘要／清單／設定區塊記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `Rides`；`summary|summary-blue|summary-gps|summary-computing|summary-none` 加 `-galleryMiddle` 捲到快速道路・高架（分色／整條藍／只用 GPS／計算中／沒有走）。
+- `-galleryRide recording|summary|list|empty|settings`：路線記錄中（淺灰底模擬淺色地圖）／摘要／清單／設定區塊記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `Rides`；`summary|summary-blue|summary-gps|summary-selected|summary-dark|summary-computing|summary-none` 加 `-galleryMiddle` 捲到快速道路・高架（分色／整條藍／只用 GPS／點一段放大／深色地圖／計算中／沒有走）。
 - `-gallerySavedPlaces search|assign|card|card-menu|settings|rename|banner-style`：常用地點搜尋／指定／選點卡星號與選單／管理／改名及A／B設定，記憶體示例、不讀寫個人地點或偏好；375pt一般／放大字，iOS15也拍。
 - `-switchPages 秒數`：測速頁和地圖一直互換，只給 CI 量記憶體（`docs\CI.md`「CPU 與記憶體」）。
 - `-search 文字`／`-typeSearch 文字`：搜尋／約45秒輸刪；`-settings` 設定；`-vehicleMode car|motorcycleRedYellow|motorcycleWhite` 車種覆寫不儲存。

@@ -14,8 +14,8 @@ capture_rides() {
       sleep 3
       shot "${prefix}-${scenario}-${text}-375"
     done
-    # 快速道路・高架（2026-12-22）：捲到該區塊拍分色／整條藍色／只用 GPS／計算中／沒有走
-    for scenario in summary summary-blue summary-gps summary-computing summary-none; do
+    # 快速道路・高架（2026-12-22）：捲到該區塊拍分色／整條藍色／只用 GPS／點一段放大／深色地圖／計算中／沒有走
+    for scenario in summary summary-blue summary-gps summary-selected summary-dark summary-computing summary-none; do
       launch_app -autoStartCruise NO -gallery -galleryRide "${scenario}" -galleryMiddle
       sleep 3
       shot "${prefix}-${scenario}-middle-${text}-375"

@@ -83,6 +83,8 @@ struct RideDetailView: View {
     var colors: RideRouteColors = .defaultValue
     /// 只給 CI 截圖：一打開就捲到「快速道路・高架」。
     var scrollToExpressways = false
+    /// 只給 CI 截圖：一打開就像點了清單的這一段。
+    var initialSelection: Int? = nil
     @State private var selected: Int?
     @Environment(\.sizeCategory) private var textSize
 
@@ -140,6 +142,7 @@ struct RideDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .onAppear {
+                    if let initialSelection { selected = initialSelection }
                     guard scrollToExpressways else { return }
                     DispatchQueue.main.async { proxy.scrollTo(Self.expresswaysID, anchor: .top) }
                 }
@@ -220,11 +223,19 @@ struct RideDetailView: View {
                 Spacer(minLength: 0)
             }
             .padding(12)
-            .padding(.leading, colors == .byRoadType ? 6 : 0)
+            .padding(.leading, colors == .byRoadType ? 14 : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(UIColor.secondarySystemBackground))
             .overlay(alignment: .leading) {
-                if colors == .byRoadType { stripe(segment).frame(width: 6) }
+                if colors == .byRoadType {
+                    stripe(segment)
+                        .frame(width: 8)
+                        .clipShape(Capsule())
+                        // 和圖例一樣加白框：深灰藍在深色卡片上才看得出來
+                        .overlay(Capsule().stroke(Color.white.opacity(0.9), lineWidth: 1))
+                        .padding(.vertical, 12)
+                        .padding(.leading, 10)
+                }
             }
             .clipShape(RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(isSelected ? Color.white : .clear, lineWidth: 2))
@@ -738,6 +749,9 @@ struct RideGalleryView: View {
             case "summary": detail(.done(Self.demoAnalysis(usedBarometer: true)), colors: .byRoadType)
             case "summary-blue": detail(.done(Self.demoAnalysis(usedBarometer: true)), colors: .singleBlue)
             case "summary-gps": detail(.done(Self.demoAnalysis(usedBarometer: false)), colors: .byRoadType)
+            case "summary-selected":
+                detail(.done(Self.demoAnalysis(usedBarometer: true)), colors: .byRoadType, initialSelection: 0)
+            case "summary-dark": detail(.done(Self.demoAnalysis(usedBarometer: true)), colors: .byRoadType, isMapDark: true)
             case "summary-computing": detail(.computing, colors: .byRoadType)
             case "summary-none": detail(.done(ExpresswayAnalysis(usedBarometer: true, segments: [])), colors: .byRoadType)
             case "list", "empty":
@@ -757,9 +771,11 @@ struct RideGalleryView: View {
     }
 
     /// 「-galleryMiddle」捲到快速道路・高架那一段（放大字時在第一頁看不到）。
-    private func detail(_ expressways: RideExpressways, colors: RideRouteColors) -> some View {
-        RideDetailView(summary: Self.samples[0].summary, points: Self.demoPoints, isMapDark: false,
-                       expressways: expressways, colors: colors, scrollToExpressways: Self.scrollToMiddle)
+    private func detail(_ expressways: RideExpressways, colors: RideRouteColors, isMapDark: Bool = false,
+                        initialSelection: Int? = nil) -> some View {
+        RideDetailView(summary: Self.samples[0].summary, points: Self.demoPoints, isMapDark: isMapDark,
+                       expressways: expressways, colors: colors, scrollToExpressways: Self.scrollToMiddle,
+                       initialSelection: initialSelection)
             .navigationTitle("路線記錄")
             .navigationBarTitleDisplayMode(.inline)
     }
