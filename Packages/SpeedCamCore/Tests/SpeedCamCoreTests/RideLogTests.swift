@@ -192,4 +192,21 @@ final class RideLogTests: XCTestCase {
                             maxSpeedKmh: 88, maxBrakingG: 0.4)
         XCTAssertEqual(try JSONDecoder().decode(RideSummary.self, from: JSONEncoder().encode(s)), s)
     }
+
+    func testSliceInterpolatesEnds() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        let points = (0..<5).map { i in
+            RidePoint(time: t0.addingTimeInterval(Double(i) * 10), point: GeoPoint(lat: 25, lon: 121 + Double(i) * 0.001),
+                      accuracy: 5, speedMps: 10, course: 90)
+        }
+        let part = RideLog.slice(points, from: t0.addingTimeInterval(5), to: t0.addingTimeInterval(25))
+        XCTAssertEqual(part.count, 4)
+        XCTAssertEqual(part[0].lon, 121.0005, accuracy: 1e-9)
+        XCTAssertEqual(part[1].lon, 121.001, accuracy: 1e-9)
+        XCTAssertEqual(part[3].lon, 121.0025, accuracy: 1e-9)
+        // 超出路線的部分只畫到頭尾，完全沒重疊就不畫
+        XCTAssertEqual(RideLog.slice(points, from: t0.addingTimeInterval(-50), to: t0.addingTimeInterval(5)).count, 2)
+        XCTAssertTrue(RideLog.slice(points, from: t0.addingTimeInterval(60), to: t0.addingTimeInterval(70)).isEmpty)
+        XCTAssertTrue(RideLog.slice([], from: t0, to: t0).isEmpty)
+    }
 }

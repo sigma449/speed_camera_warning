@@ -64,12 +64,8 @@ struct SettingsView: View {
                     } footer: {
                         Text("開啟後，打開 App 就會開始偵測測速照相，不用再按「開始巡航」。從多工畫面滑掉 App 也會停止巡航；只鎖定螢幕或切到別的 App 不會停。")
                     }
-                    Section("路線記錄") {
-                        NavigationLink {
-                            RideListView(recorder: model.rideRecorder, isDaylight: model.isDaylight)
-                        } label: {
-                            Text("查看路線、最高車速和 G 值").frame(minHeight: 44)
-                        }
+                    RideSettingsSection {
+                        RideListView(recorder: model.rideRecorder, isDaylight: model.isDaylight)
                     }
                     Section("行車紀錄（回報提醒問題用）") {
                         NavigationLink {
@@ -183,6 +179,7 @@ struct SettingsView: View {
                     }
                     Text(RoadLineStore.attribution).font(.footnote).foregroundStyle(.secondary)
                     Text(RouteHintStore.attribution).font(.footnote).foregroundStyle(.secondary)
+                    Text(ExpresswayNetworkStore.attribution).font(.footnote).foregroundStyle(.secondary)
                     if let url = URL(string: "https://www.openstreetmap.org/copyright") {
                         Link("OSM 測速設備／公告定位道路：© OpenStreetMap 貢獻者（ODbL 1.0）", destination: url)
                             .font(.footnote)
@@ -207,7 +204,7 @@ struct SettingsView: View {
                 Button("恢復預設值", role: .destructive) { model.resetSettings() }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("提醒類型、提醒距離、超速警示、區間設定（含個別區間容許值）、聲音與 Live Activity 開關都會改回預設；車種、語言、自動巡航、我的照相點、地圖樣式、測速頁動畫、導航畫面樣式、常用地點、路線記錄、行車紀錄開關與檔案不變。")
+                Text("提醒類型、提醒距離、超速警示、區間設定（含個別區間容許值）、聲音與 Live Activity 開關都會改回預設；車種、語言、自動巡航、我的照相點、地圖樣式、測速頁動畫、導航畫面樣式、常用地點、路線記錄與路線顏色、行車紀錄開關與檔案不變。")
             }
             .alert("要現在重新開啟 App 嗎？", isPresented: $showRestartNotice) {
                 Button("立即重新開啟") { restartForLanguage() }

@@ -137,6 +137,21 @@ final class RideRecorder {
         }
     }
 
+    /// 這趟走了哪幾段國道／快速道路／高架。已經算過（同一版判斷方法）就直接回傳，否則現在算並存進摘要 JSON。
+    /// 全台路網要讀約 1 秒、判斷本身依長度約 1 秒內，所以在讀取用的背景佇列做，不擋住畫面。
+    func expressways(for entry: RideEntry) async throws -> ExpresswayAnalysis {
+        try await reading {
+            var summary = (try? self.storedSummary(for: entry.url)) ?? entry.summary
+            if let done = summary.expressways, done.isCurrent { return done }
+            let network = try ExpresswayNetworkStore.load()
+            let points = RideLog.points(from: try String(contentsOf: entry.url, encoding: .utf8))
+            let analysis = ExpresswayDetector.analyse(points: points, network: network)
+            summary.expressways = analysis
+            self.saveSummary(summary, for: entry.url)
+            return analysis
+        }
+    }
+
     func points(of entry: RideEntry) async throws -> [RidePoint] {
         try await reading { RideLog.points(from: try String(contentsOf: entry.url, encoding: .utf8)) }
     }
@@ -177,11 +192,14 @@ final class RideRecorder {
         }
     }
 
+    private func storedSummary(for csv: URL) throws -> RideSummary {
+        try JSONDecoder().decode(RideSummary.self, from: Data(contentsOf: summaryURL(csv)))
+    }
+
     private func summary(for csv: URL) throws -> RideSummary? {
-        let stored = summaryURL(csv)
-        if fm.fileExists(atPath: stored.path) {
+        if fm.fileExists(atPath: summaryURL(csv).path) {
             do {
-                return try JSONDecoder().decode(RideSummary.self, from: Data(contentsOf: stored))
+                return try storedSummary(for: csv)
             } catch is DecodingError {
                 log.error("路線記錄摘要格式不符，改由路線重算")
             }

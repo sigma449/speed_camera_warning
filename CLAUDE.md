@@ -93,6 +93,8 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
   **12/5–6 重機雙機實測（iPhone 7＋12 Pro 共 5 檔，一支手機架、一支口袋；哪支在哪裡是推測、未向使用者確認，分析在 `build\stage-baro`、未進 repo）**：建國高架、水源快速、市民高架等上下匝道看得到（約 ±6～17 m／200～700 m），兩機同段差中位數約 1 m；但**迎風造成假高度**：73 次停車有 69 次停下後高度掉（同趟兩機不獨立；2026-12-10 更正，原寫 84／88 是算錯），擬合約 −13～−17 m ×（車速/100）²，80 km/h 以上約 10～17 m、和匝道同量級；40～60 km/h 12/5 約 4～5 m、12/6 幾乎為 0，兩天不一致。高架判斷須先做車速補償＋路形比對，單一常數補償反讓兩機差變大，未定案。
 - **路線記錄（2026-12-10 使用者要求）**：和「行車紀錄」（回報問題用）分開。由「更多」→「記錄路線」或測速頁「記錄」開始（2026-12-15 起不再常駐主畫面）：沒巡航就一起開始巡航，記錄中左下才出現經過時間膠囊、底色仍黑（紅底留給超速），按了先確認「結束並儲存／刪除／繼續」；結束跳摘要，設定→路線記錄看清單、左滑刪除。停止巡航（含滑掉 App）自動存檔，不跳摘要。
   Core `RideLog`：可靠定位每秒一點寫 Application Support `Rides/ride-*.csv`（每點直接寫、排除備份），結束另存同名 JSON 摘要；中途被結束只剩 CSV 時，看清單補算。不上傳、不自動刪、恢復預設值不動。寫檔失敗停止記錄並顯示訊息，不影響提醒。
+  **快速道路・高架（2026-12-22 使用者看設計圖選定）**：摘要在 G 值前列出每段（編號、OSM 路名、時間、「X上 → Y下」、公里）與合計，點一段地圖放大、「看全程」回來；第一次打開才在背景算（「正在判斷」），結果存進摘要 JSON（`ExpresswayAnalysis.version` 變了重算）。Core `ExpresswayDetector` 是 12/21 離線試算的兩狀態 Viterbi 移植（GPS＋行向＋OSM 路口，有氣壓再加高度），全台路網 `Resources/expressway_network.json`（`data-pipeline\build_expressway_network.py` 由 OSM PBF 產生，ODbL），對照測試用沿路網合成的軌跡、不放使用者路線。CSV 第7欄存氣壓相對高度（`BarometerRecorder` 記錄中才開、和行車紀錄共用同一串流；拒絕權限照常記錄、只用 GPS）。
+  設定「路線顏色」（`RideRouteColors`，`AppPreferences.rideRouteColorsKey`）：預設依道路種類分色（方案 D：一般藍、國道 #2F3B52、快速道路・高架 #3FB5A3，白邊；避開提醒用的紅黃橘綠、色弱模擬可分）、或整條藍色；兩種都有編號圓牌，恢復預設值不動。只驗過台北幾條路與合成軌跡，平行平面道路可能誤判。
   最高車速須相鄰點（≤2.6秒、差≤15 km/h）佐證；行進時間與距離同一門檻（任一點≥1 m/s），停等與停著失聯的漂移不算。**G 值由 GPS 車速變化／車速×轉向速度推算、約3秒平均、標「估計」**，不用加速度計（機車震動、口袋方向不定）；相鄰點變化＞1.2 G 視為 GPS 跳動不採用；12/5–6 兩機同趟最大值（加速／煞車／過彎）0.43／0.31／0.70 對 0.38／0.31／0.63、0.51／0.36／0.77 對 0.48／0.34／0.77。瞬間急煞會偏低，未用真正的 G 感測器核對。
 - **測速頁（2026-12-15 使用者看設計圖選定）**：不畫地圖的整頁，巡航中點地圖左下車速膠囊進、頁內「地圖」回；不存檔，打開 App 一律先進地圖，只做直式。切換只換畫面，巡航／導航／語音／記錄不動；地圖在測速頁不掛載，回來直接回到目前位置。
   **目前車速固定在螢幕正中央，任何狀態都不能移動**；「超速！」在正上方、速限牌在正下方的固定位置；上半部不加外框：圖示＋類型・高架／平面＋地址（或取締項目）、距離或區間倒數、剩餘距離條；區間的均速／剩餘在副標、建議時速用綠／橘字不用色塊；超速整頁紅。導航中不顯示下一個轉彎，只聽語音。
@@ -147,7 +149,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - `-galleryBeepInterval min|default|max`：正式嗶聲滑桿的0.5／5／10秒純記憶體設定示例，375pt一般／放大字，iOS15也拍，不讀寫個人偏好。
 - `-galleryTripLog list|empty|recording`：行車紀錄設定頁記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `TripLogs`。
 - `-gallerySpeedPage cruise|parked|ahead|camera|overspeed|section|section-fast|zero|approach|tech|stopped|motion-settings`：測速頁各狀態／動畫設定，可加 `-speedMotion road|sides|stars|off`；`-galleryControls idle|more`：下排按鈕平常／記錄中／導航超速／沒巡航，及更多選單／選車種。皆375pt記憶體示例，iOS15也拍；`-speedPage`（可配 `-demo`）直接進正式測速頁。
-- `-galleryRide recording|summary|list|empty`：路線記錄中（淺灰底模擬淺色地圖）／摘要／清單記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `Rides`。
+- `-galleryRide recording|summary|list|empty|settings`：路線記錄中（淺灰底模擬淺色地圖）／摘要／清單／設定區塊記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `Rides`；`summary|summary-blue|summary-gps|summary-computing|summary-none` 加 `-galleryMiddle` 捲到快速道路・高架（分色／整條藍／只用 GPS／計算中／沒有走）。
 - `-gallerySavedPlaces search|assign|card|card-menu|settings|rename|banner-style`：常用地點搜尋／指定／選點卡星號與選單／管理／改名及A／B設定，記憶體示例、不讀寫個人地點或偏好；375pt一般／放大字，iOS15也拍。
 - `-switchPages 秒數`：測速頁和地圖一直互換，只給 CI 量記憶體（`docs\CI.md`「CPU 與記憶體」）。
 - `-search 文字`／`-typeSearch 文字`：搜尋／約45秒輸刪；`-settings` 設定；`-vehicleMode car|motorcycleRedYellow|motorcycleWhite` 車種覆寫不儲存。

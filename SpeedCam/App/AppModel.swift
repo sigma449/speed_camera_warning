@@ -39,7 +39,13 @@ final class AppModel: ObservableObject {
     private var tripLogStartsOnNextRecord = false
     let rideRecorder = RideRecorder()
     /// 使用者按「記錄」的時間；nil 表示沒有在記錄路線。
-    @Published private(set) var rideStart: Date?
+    /// 記錄中才讀氣壓計；結束、刪除、寫檔失敗都在這裡一起停。
+    @Published private(set) var rideStart: Date? {
+        didSet {
+            guard (oldValue == nil) != (rideStart == nil) else { return }
+            if rideStart == nil { barometer.stopRide() } else { barometer.startRide() }
+        }
+    }
     /// 剛結束的一趟，主畫面跳出摘要。
     @Published var finishedRide: RideEntry?
     @Published private(set) var lastFix: VehicleFix?
@@ -533,7 +539,8 @@ final class AppModel: ObservableObject {
 
     private func recordRide(_ fix: VehicleFix) {
         // 按「記錄」之前的快取定位不算這一趟
-        guard let rideStart, fix.timestamp >= rideStart, let point = RidePoint(fix: fix) else { return }
+        guard let rideStart, fix.timestamp >= rideStart, var point = RidePoint(fix: fix) else { return }
+        point.altitude = barometer.rideAltitude(at: fix.timestamp)
         rideRecorder.add(point) { [weak self] error in
             guard let self, self.rideStart != nil else { return }
             self.rideStart = nil

@@ -66,6 +66,27 @@ public enum RideLog {
     }
 
     /// 經過時間：「12:34」，超過一小時「1:02:03」。
+    /// 路線在 `from`～`to` 之間的那一段，頭尾依時間內插，地圖畫快速道路・高架用。
+    /// 點要依時間排序；區間和路線沒有重疊時回傳空陣列。
+    public static func slice(_ points: [RidePoint], from: Date, to: Date) -> [GeoPoint] {
+        guard from <= to, let first = points.first, let last = points.last,
+              from <= last.time, to >= first.time else { return [] }
+        func position(at time: Date) -> GeoPoint {
+            guard let after = points.firstIndex(where: { $0.time >= time }) else { return last.point }
+            guard after > 0 else { return points[after].point }
+            let a = points[after - 1], b = points[after]
+            let span = b.time.timeIntervalSince(a.time)
+            let f = span > 0 ? time.timeIntervalSince(a.time) / span : 1
+            return GeoPoint(lat: a.point.lat + (b.point.lat - a.point.lat) * f,
+                            lon: a.point.lon + (b.point.lon - a.point.lon) * f)
+        }
+        let start = max(from, first.time), end = min(to, last.time)
+        var result = [position(at: start)]
+        result += points.filter { $0.time > start && $0.time < end }.map(\.point)
+        if end > start { result.append(position(at: end)) }
+        return result
+    }
+
     public static func clock(_ seconds: TimeInterval) -> String {
         let total = seconds.isFinite ? max(0, Int(min(seconds, 359_999))) : 0
         let (h, m, s) = (total / 3_600, total / 60 % 60, total % 60)
