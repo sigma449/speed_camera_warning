@@ -548,7 +548,8 @@ private struct RideMap: UIViewRepresentable {
             let part = selected.flatMap { segments.indices.contains($0) ? segments[$0] : nil }
                 .map { RideLog.slice(points, from: $0.start, to: $0.end).map(\.coordinate) } ?? []
             if !part.isEmpty {
-                container.show(MKPolyline(coordinates: part, count: part.count).boundingMapRect, animated: true)
+                // 上方多留空間，段落編號才不會被右上角的「看全程」蓋住（按鈕下緣 56 pt＋圓牌半徑 14 pt）
+                container.show(MKPolyline(coordinates: part, count: part.count).boundingMapRect, animated: true, top: 76)
             } else if let route = container.route {
                 container.show(route, animated: true)
             }
@@ -588,7 +589,7 @@ private struct RideMap: UIViewRepresentable {
     final class Container: UIView {
         let map = MKMapView()
         var route: MKMapRect? { didSet { if let route { show(route, animated: false) } } }
-        private var pending: (rect: MKMapRect, animated: Bool)?
+        private var pending: (rect: MKMapRect, animated: Bool, top: CGFloat)?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -597,8 +598,8 @@ private struct RideMap: UIViewRepresentable {
 
         required init?(coder: NSCoder) { fatalError("只由程式建立") }
 
-        func show(_ rect: MKMapRect, animated: Bool) {
-            pending = (rect, animated)
+        func show(_ rect: MKMapRect, animated: Bool, top: CGFloat = 48) {
+            pending = (rect, animated, top)
             setNeedsLayout()
         }
 
@@ -611,7 +612,7 @@ private struct RideMap: UIViewRepresentable {
             let rect = pending.rect
             let minimum = 300 * MKMapPointsPerMeterAtLatitude(MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude)
             let padded = rect.insetBy(dx: -max(0, minimum - rect.width) / 2, dy: -max(0, minimum - rect.height) / 2)
-            map.setVisibleMapRect(padded, edgePadding: UIEdgeInsets(top: 48, left: 32, bottom: 24, right: 32),
+            map.setVisibleMapRect(padded, edgePadding: UIEdgeInsets(top: pending.top, left: 32, bottom: 24, right: 32),
                                   animated: pending.animated)
         }
     }
