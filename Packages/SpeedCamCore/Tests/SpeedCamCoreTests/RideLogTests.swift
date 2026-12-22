@@ -153,6 +153,32 @@ final class RideLogTests: XCTestCase {
         XCTAssertEqual(RideLog.points(from: good), [], "沒有換行代表可能只寫到一半")
     }
 
+    func testAltitudeColumnRoundTripAndOldFilesStillLoad() {
+        let withAltitude = RidePoint(time: t0, point: origin, accuracy: 5, speedMps: 10, course: 90, altitude: -3.25)
+        let without = RidePoint(time: t0.addingTimeInterval(1), point: origin, accuracy: 5, speedMps: 11, course: nil)
+        XCTAssertTrue(RideLog.header.hasSuffix(",alt"))
+        XCTAssertTrue(RideLog.row(without).hasSuffix(",,"), "沒有高度時兩個空欄")
+        let loaded = RideLog.points(from: [RideLog.header, RideLog.row(withAltitude), RideLog.row(without)].joined(separator: "\n") + "\n")
+        XCTAssertEqual(loaded.map(\.altitude), [-3.25, nil])
+        // 2026-12-22 之前的檔案只有 6 欄
+        let old = "time,lat,lon,accuracy,speed,course\n1800000000.00,25.000000,121.500000,5.0,10.00,90.0\n"
+        XCTAssertEqual(RideLog.points(from: old).map(\.speedMps), [10])
+        XCTAssertNil(RideLog.points(from: old).first?.altitude)
+        XCTAssertEqual(RideLog.points(from: "1800000000.00,25.0,121.5,5.0,10.00,90.0,abc\n"), [], "高度欄壞掉整列跳過")
+    }
+
+    func testSummaryWithoutExpresswaysStillDecodes() throws {
+        let old = #"{"start":0,"end":60,"distanceMeters":900,"movingSeconds":50,"maxSpeedKmh":88}"#
+        XCTAssertNil(try JSONDecoder().decode(RideSummary.self, from: Data(old.utf8)).expressways)
+        let segment = ExpresswaySegment(start: t0, end: t0.addingTimeInterval(120), name: "水源快速道路", from: "環河路", to: nil,
+                                        distanceMeters: 3_000, elevatedFraction: 0.6, startPoint: origin, endPoint: origin,
+                                        parts: [ExpresswayPart(start: t0, end: t0.addingTimeInterval(120), isFreeway: false)])
+        let s = RideSummary(start: t0, end: t0.addingTimeInterval(600), distanceMeters: 9_000, movingSeconds: 500, maxSpeedKmh: 88,
+                            expressways: ExpresswayAnalysis(usedBarometer: true, segments: [segment]))
+        XCTAssertEqual(try JSONDecoder().decode(RideSummary.self, from: JSONEncoder().encode(s)), s)
+        XCTAssertEqual(segment.averageSpeedKmh ?? 0, 90, accuracy: 0.01)
+    }
+
     func testClock() {
         XCTAssertEqual(RideLog.clock(0), "0:00")
         XCTAssertEqual(RideLog.clock(754.9), "12:34")

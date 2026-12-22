@@ -8,13 +8,17 @@ public struct RidePoint: Equatable, Sendable {
     public var accuracy: Double
     public var speedMps: Double
     public var course: Double?
+    /// 氣壓計的相對高度（公尺，以這趟開始記錄時為準）；沒有氣壓計、沒允許「動作與健身」或舊紀錄是 nil。
+    /// 只用來判斷上下高架，不是海拔。
+    public var altitude: Double?
 
-    public init(time: Date, point: GeoPoint, accuracy: Double, speedMps: Double, course: Double?) {
+    public init(time: Date, point: GeoPoint, accuracy: Double, speedMps: Double, course: Double?, altitude: Double? = nil) {
         self.time = time
         self.point = point
         self.accuracy = accuracy
         self.speedMps = speedMps
         self.course = course
+        self.altitude = altitude
     }
 
     /// 不可靠的定位（基地台、沒有車速）不列入記錄。
@@ -28,13 +32,15 @@ public struct RidePoint: Equatable, Sendable {
 }
 
 /// 路線記錄的檔案格式：每點一列 CSV，邊騎邊附加，App 中途被結束也只會少最後幾秒。
+/// 2026-12-22 起多第 7 欄氣壓相對高度；之前的檔案只有 6 欄，照樣讀得到。
 public enum RideLog {
-    public static let header = "time,lat,lon,accuracy,speed,course"
+    public static let header = "time,lat,lon,accuracy,speed,course,alt"
 
     public static func row(_ p: RidePoint) -> String {
         let course = p.course.map { String(format: "%.1f", $0) } ?? ""
+        let altitude = p.altitude.flatMap { $0.isFinite ? String(format: "%.2f", $0) : nil } ?? ""
         return String(format: "%.2f,%.6f,%.6f,%.1f,%.2f,", p.time.timeIntervalSince1970,
-                      p.point.lat, p.point.lon, p.accuracy, p.speedMps) + course
+                      p.point.lat, p.point.lon, p.accuracy, p.speedMps) + course + "," + altitude
     }
 
     /// 標頭、壞列、最後被截斷的列和時間沒有往前的列都跳過。
@@ -44,15 +50,17 @@ public enum RideLog {
         let complete = text.lastIndex(where: \.isNewline).map { text[..<$0] } ?? ""
         for line in complete.split(whereSeparator: \.isNewline) {
             let f = line.split(separator: ",", omittingEmptySubsequences: false)
-            guard f.count == 6 else { continue }
+            guard f.count == 6 || f.count == 7 else { continue }
             let n = f.prefix(5).compactMap { Double($0) }
             guard n.count == 5, n.allSatisfy(\.isFinite), abs(n[1]) <= 90, abs(n[2]) <= 180, n[4] >= 0 else { continue }
             let course = Double(f[5])
             guard f[5].isEmpty || course?.isFinite == true else { continue }
+            let altitude = f.count == 7 ? Double(f[6]) : nil
+            guard f.count == 6 || f[6].isEmpty || altitude?.isFinite == true else { continue }
             let time = Date(timeIntervalSince1970: n[0])
             if let last = out.last, time <= last.time { continue }
             out.append(RidePoint(time: time, point: GeoPoint(lat: n[1], lon: n[2]),
-                                 accuracy: n[3], speedMps: n[4], course: course))
+                                 accuracy: n[3], speedMps: n[4], course: course, altitude: altitude))
         }
         return out
     }
@@ -77,9 +85,12 @@ public struct RideSummary: Codable, Equatable, Sendable {
     public var maxAccelerationG: Double?
     public var maxBrakingG: Double?
     public var maxCorneringG: Double?
+    /// 走在國道／快速道路／高架上的幾段；騎完後在背景算，還沒算（或舊版算的）是 nil 或版本不符。
+    public var expressways: ExpresswayAnalysis?
 
     public init(start: Date, end: Date, distanceMeters: Double, movingSeconds: Double, maxSpeedKmh: Double,
-                maxAccelerationG: Double? = nil, maxBrakingG: Double? = nil, maxCorneringG: Double? = nil) {
+                maxAccelerationG: Double? = nil, maxBrakingG: Double? = nil, maxCorneringG: Double? = nil,
+                expressways: ExpresswayAnalysis? = nil) {
         self.start = start
         self.end = end
         self.distanceMeters = distanceMeters
@@ -88,6 +99,7 @@ public struct RideSummary: Codable, Equatable, Sendable {
         self.maxAccelerationG = maxAccelerationG
         self.maxBrakingG = maxBrakingG
         self.maxCorneringG = maxCorneringG
+        self.expressways = expressways
     }
 
     public var duration: TimeInterval { max(0, end.timeIntervalSince(start)) }
