@@ -42,9 +42,9 @@ enum SpeechProbe {
                 log.notice("round \(name, privacy: .public) \(speaking.count) \(queued.count) \(critical.count) \(section.count)")
                 speaker.start()
                 await pause(wait)
-                log.notice("interrupt")
                 speaker.interrupt()
-                await pause(7)
+                // 卡住的語音要到這裡停掉才會回報；要比 speech-check.py 的時限久，才分得出卡住和念得慢
+                await pause(10)
                 speaker.stop()
                 // 等這一輪的音訊關掉，才不會影響下一輪
                 await pause(1.5)
@@ -61,7 +61,9 @@ enum SpeechProbe {
                 announcer.speak(speaking)
                 announcer.speak(queued)
             }, interrupt: {
+                // 停止本來就會關音訊，停好才開始計時
                 if scenario == .restart { announcer.stopAll() }
+                log.notice("interrupt")
                 announcer.speak(critical, urgent: true, priority: .critical)
                 announcer.speak(section, urgent: true, priority: .section)
             }, stop: {
@@ -72,6 +74,7 @@ enum SpeechProbe {
             return Speaker(start: {
                 engine.speak([speaking, queued])
             }, interrupt: {
+                log.notice("interrupt")
                 engine.stop(at: scenario == .reuseCut ? .immediate : .word)
                 engine.speak([critical, section])
             }, stop: {

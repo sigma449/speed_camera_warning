@@ -19,8 +19,9 @@ def test_urgent_speech_must_finish_in_order_after_the_interrupted_one():
     assert check(STOPPED, (2, "cancelled 8"), SECTION) == ["緊急語音沒有依序念完"]
     assert check(STOPPED, (2, "finished 11"), (4, "finished 8")) == ["緊急語音沒有依序念完"]
     # 卡住：被結束時才回報第一句，第二句不見了
-    assert check(STOPPED, (7, "finished 8")) == ["緊急語音沒有依序念完"]
-    assert check(STOPPED, CRITICAL, (6.5, "finished 11")) == ["緊急語音太晚念完"]
+    assert check(STOPPED, (10, "finished 8")) == ["緊急語音沒有依序念完"]
+    assert check(STOPPED, CRITICAL, (10, "finished 11")) == ["緊急語音太晚念完"]
+    assert check((1.6, "finished 40"), (4, "finished 8"), (6.5, "finished 11")) == [], "剛開機第一次念比較慢"
     assert check(STOPPED, CRITICAL, SECTION, (8, "finished 18")) == ["排隊中的舊語音仍然念出來"]
 
 
@@ -35,6 +36,12 @@ def test_interrupted_speech_is_judged_by_when_it_stops_not_by_the_event_name():
 def test_audio_must_stay_on_until_urgent_speech_ends():
     assert check(STOPPED, (1, "session off"), CRITICAL, SECTION) == ["還沒念完就關掉音訊"]
     assert check(STOPPED, CRITICAL, SECTION, (5, "session off")) == []
+
+
+def test_time_limit_is_shorter_than_the_probe_waits_for_a_stuck_sentence():
+    source = (ROOT / "SpeedCam/Alerts/SpeechProbe.swift").read_text(encoding="utf-8")
+    wait = re.search(r"speaker\.interrupt\(\)\n(?: *//.*\n)* *await pause\((\d+)\)\n *speaker\.stop\(\)", source)
+    assert speech.FINISH_LIMIT < int(wait[1])
 
 
 def test_scenario_names_match_the_app_probe():

@@ -296,16 +296,16 @@ final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    private func scheduleDeactivate(after seconds: Double) {
+    private func scheduleDeactivate(after seconds: Double, speechGapChecked: Bool = false) {
         deactivateTask?.cancel()
         deactivateTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled else { return }
-            self?.deactivateIfIdle()
+            self?.deactivateIfIdle(speechGapChecked: speechGapChecked)
         }
     }
 
-    private func deactivateIfIdle() {
+    private func deactivateIfIdle(speechGapChecked: Bool = false) {
         if let playback = fixedBeepSchedule.playback,
            FixedCameraBeepSchedule.keepsAudioDuckedBetweenBeeps(interval: playback.interval),
            fixedBeepPlayer != nil { return }
@@ -314,6 +314,12 @@ final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
             || (fixedBeepPulsePlayer?.isPlaying ?? false)
         guard !busy else {
             scheduleDeactivate(after: 0.5)
+            return
+        }
+        // 前一句剛念完、下一句還沒開始時，語音引擎會回報沒在念；這時關音訊可能害下一句聽不到。
+        // 系統丟掉的語音不會回報念完，所以隔 0.3 秒還是沒在念就關，不一直等。
+        if playbackState.hasUnfinishedSpeech, !speechGapChecked {
+            scheduleDeactivate(after: 0.3, speechGapChecked: true)
             return
         }
         do {

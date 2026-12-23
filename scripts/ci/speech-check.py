@@ -14,11 +14,11 @@ PREDICATE = 'subsystem == "tw.speedcammap.app" AND category == "speech"'
 CHECKED = ("app", "cutoff", "restart")
 CONTROLS = ("reuseWord", "reuseCut")
 # 剛開 App 的第一次插播最容易出事，另外重開好幾次
-COLD = ("cutoff", "app", "restart", "reuseCut") * 3
+COLD = ("cutoff", "app", "restart", "reuseCut") * 5
 # App 最多等舊語音 1 秒，另外留 1 秒給模擬器的排程誤差
 STOP_LIMIT = 2.0
-# 等 1 秒再念完兩句約 5 秒；拖更久多半是卡住後被結束時才回報
-FINISH_LIMIT = 6.0
+# 等 1 秒再念完兩句約 5 秒，剛開機的模擬器第一次念要 6.5 秒；卡住的要等 App 在第 10 秒停掉才回報
+FINISH_LIMIT = 9.0
 
 
 def rounds(log):

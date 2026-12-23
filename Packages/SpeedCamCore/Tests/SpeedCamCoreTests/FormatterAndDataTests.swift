@@ -291,10 +291,14 @@ final class AlertAnnouncementPolicyTests: XCTestCase {
         XCTAssertTrue(state.hasCriticalSpeech)
         state.finish(ObjectIdentifier(overspeed))
         XCTAssertFalse(state.hasCriticalSpeech)
+        XCTAssertTrue(state.hasUnfinishedSpeech, "導航那句還沒念完，不能關音訊")
+        state.finish(ObjectIdentifier(navigation))
+        XCTAssertFalse(state.hasUnfinishedSpeech)
         _ = state.submit(ObjectIdentifier(near), priority: .critical, urgent: true, isSpeaking: true)
         XCTAssertTrue(state.hasCriticalSpeech)
         state.reset()
         XCTAssertFalse(state.hasCriticalSpeech)
+        XCTAssertFalse(state.hasUnfinishedSpeech)
     }
 }
 
