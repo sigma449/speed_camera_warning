@@ -1,12 +1,12 @@
-name: 壓力測試（搜尋／效能）
+name: 壓力測試（搜尋／效能／語音）
 
 on:
   workflow_dispatch:
     inputs:
       test:
-        description: search 反覆搜尋；performance 量 CPU 與記憶體；performance-map 只比地圖的跟隨方式與區間倒數
+        description: search 反覆搜尋；performance 量 CPU 與記憶體；performance-map 只比地圖的跟隨方式與區間倒數；speech 檢查插播的緊急語音有沒有念完
         type: choice
-        options: [search, performance, performance-map]
+        options: [search, performance, performance-map, speech]
         default: search
       runs:
         description: 搜尋重複幾次
@@ -32,6 +32,16 @@ jobs:
       label: search-stress
       runs: ${{ inputs.runs }}
       print-screenshots: ${{ inputs.print-screenshots }}
+  speech:
+    if: inputs.test == 'speech'
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ios26, ios15]
+    uses: ./.github/workflows/_macos.yml
+    with:
+      task: speech-${{ matrix.system }}
+      label: speech-${{ matrix.system }}
   data:
     if: startsWith(inputs.test, 'performance')
     uses: ./.github/workflows/_prepare-data.yml

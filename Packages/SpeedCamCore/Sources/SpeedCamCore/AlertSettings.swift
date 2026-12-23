@@ -13,6 +13,28 @@ public struct AlertSettings: Codable, Equatable, Sendable {
     public var fastNearDistance: Double = 200
     /// 速限大於等於這個值，就視為快速道路或高速公路。
     public var fastRoadSpeedLimit: Int = 80
+    /// 近距至少比預告近這麼多，兩段提醒才分得開。
+    public static let minimumStageGap = 50.0
+
+    // 設定畫面可調的範圍，會隨另一段的距離變動，近距調不過預告。
+    public var generalPreRange: ClosedRange<Double> { Self.preRange(100...800, near: generalNearDistance) }
+    public var generalNearRange: ClosedRange<Double> { Self.nearRange(50...300, pre: generalPreDistance) }
+    public var fastPreRange: ClosedRange<Double> { Self.preRange(300...1_500, near: fastNearDistance) }
+    public var fastNearRange: ClosedRange<Double> { Self.nearRange(100...600, pre: fastPreDistance) }
+
+    private static func preRange(_ range: ClosedRange<Double>, near: Double) -> ClosedRange<Double> {
+        min(range.upperBound, max(range.lowerBound, near + minimumStageGap))...range.upperBound
+    }
+
+    private static func nearRange(_ range: ClosedRange<Double>, pre: Double) -> ClosedRange<Double> {
+        range.lowerBound...max(range.lowerBound, min(range.upperBound, pre - minimumStageGap))
+    }
+
+    /// 舊版可以把近距設得比預告遠：較遠的當預告、較近的當近距，最早提醒的距離不變。
+    private static func orderedStages(pre: Double, near: Double) -> (pre: Double, near: Double) {
+        let far = max(pre, near)
+        return (far, min(pre, near, far - minimumStageGap))
+    }
 
     // MARK: 超速警示
     /// 超過速限多少 km/h 才算超速（預設 0）。
@@ -128,6 +150,8 @@ public struct AlertSettings: Codable, Equatable, Sendable {
         generalNearDistance = try c.decodeIfPresent(Double.self, forKey: .generalNearDistance) ?? d.generalNearDistance
         fastPreDistance = try c.decodeIfPresent(Double.self, forKey: .fastPreDistance) ?? d.fastPreDistance
         fastNearDistance = try c.decodeIfPresent(Double.self, forKey: .fastNearDistance) ?? d.fastNearDistance
+        (generalPreDistance, generalNearDistance) = Self.orderedStages(pre: generalPreDistance, near: generalNearDistance)
+        (fastPreDistance, fastNearDistance) = Self.orderedStages(pre: fastPreDistance, near: fastNearDistance)
         fastRoadSpeedLimit = try c.decodeIfPresent(Int.self, forKey: .fastRoadSpeedLimit) ?? d.fastRoadSpeedLimit
         overspeedToleranceKmh = try c.decodeIfPresent(Double.self, forKey: .overspeedToleranceKmh) ?? d.overspeedToleranceKmh
         do {

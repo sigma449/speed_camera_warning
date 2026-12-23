@@ -36,6 +36,7 @@ Linux 準備 ci-data
 | iOS 15 | `gh workflow run ios15-test.yml --repo sigma449/speed_camera_warning --ref REF -f screenshots=full` |
 | 搜尋壓測 | `gh workflow run search-stress.yml --repo sigma449/speed_camera_warning --ref REF -f runs=3` |
 | CPU／記憶體 | `gh workflow run search-stress.yml --repo sigma449/speed_camera_warning --ref REF -f test=performance` |
+| 語音插播 | `gh workflow run search-stress.yml --repo sigma449/speed_camera_warning --ref REF -f test=speech` |
 | 規劃探索 | `gh workflow run route-probe.yml --repo sigma449/speed_camera_warning --ref REF -f mode=plan -f cases=scripts/ci/route-probe-cases.json` |
 | 1108 replay | `gh workflow run route-probe.yml --repo sigma449/speed_camera_warning --ref REF -f mode=replay -f cases=scripts/ci/route-replay-1108.json` |
 | 1107／隧道 replay | 上列 `cases` 改為 `scripts/ci/route-replay-1107.json`／`scripts/ci/route-replay-tunnels.json` |
@@ -57,6 +58,13 @@ Linux 準備 ci-data
 - `simctl location start` 不給可用的行車方向，App 只在模擬器版用前後兩點補上（`LocationProvider`，實機不編譯），才跑得到區間倒數與朝前的地圖。
 - iOS 26 另建一台全新模擬器量：映像檔內建的那台每秒約 10 次「Failed to get a device identity」，整台機器一直滿載（2026-12-17／18 三輪都有）。
   全新的剛開機仍有 `diagnosticd`／`apsd` 等系統程序在忙，機器忙時 log 會印「最忙的程序」；iOS 26 地圖的數字仍偏高、會忽高忽低，判讀時對照整機忙碌與 `*-sample.txt`。
+
+### 語音插播
+
+`test=speech` 在 iOS 26 與 iPhone 7／iOS 15.5 模擬器用 Release 版開 App 的 `-speechProbe`：導航念到一半時插播「100公尺，超速」和區間語音，
+隔 1.0～2.5 秒共五個時間點，每次再用「不等舊語音停下來就送新的」舊寫法做一次對照。`scripts\ci\speech-check.py` 只看系統回報的念完／取消，
+正式寫法沒有依序念完兩句緊急語音、或被插播的舊語音仍念完就失敗；對照組只印結果。log 只記字數，證據是 `speech-ios26-evidence`／`speech-ios15-evidence` 的 `speech.log`。
+**不錄音，不能證明實機聽起來如何**。不下載照相點資料。
 
 ## 資料完整性與發布契約
 
@@ -158,17 +166,18 @@ iOS 15 也走正式表單／詳情／管理元件，不退為一般啟動畫面�
 另以 iOS 實際操作核對兩版的新增→修改→隱藏／復原→分享流程。尚未跑該 commit 的遠端建置／看圖，不得宣稱通過。
 快速新增 gallery 不啟動真定位／背景反查／8 秒倒數，只示範相同按鈕、確認卡與橫幅元件；不讀寫個人檔案。
 
-### 嗶聲滑桿截圖
+### 嗶聲滑桿與提醒距離截圖
 
 兩版共用 `scripts\ci\beep-settings-screenshots.sh`，納入 `gallery`／`full`／`all`，不增加 smoke。
-`-gallery -galleryBeepInterval min|default|max` 使用正式設定區塊與純記憶體偏好，不啟動巡航、不讀寫個人設定。
-每版 6 張，375 pt、一般字級與 accessibility-large；文字大小設定失敗即失敗：
+`-gallery -galleryBeepInterval min|default|max|distances` 使用正式設定區塊與純記憶體偏好，不啟動巡航、不讀寫個人設定；
+`distances` 是「提醒距離」，一般道路的近距已調到最遠，「近距＋」「預告−」應該是灰的。每版 8 張，375 pt、一般字級與 accessibility-large；文字大小設定失敗即失敗：
 
 | iOS 26 檔名；`T` 為 `normal`／`large-text` | iOS 15 對應檔名 |
 |---|---|
 | `48-beep-interval-min-T-375.png` | `ios15-18-beep-interval-min-T-375.png` |
 | `48-beep-interval-default-T-375.png` | `ios15-18-beep-interval-default-T-375.png` |
 | `48-beep-interval-max-T-375.png` | `ios15-18-beep-interval-max-T-375.png` |
+| `48-beep-interval-distances-T-375.png` | `ios15-18-beep-interval-distances-T-375.png` |
 
 需重拍上述兩版共 12 張，下載真圖確認滑桿位置、即時「每0.5／5／10秒」與逐聲壓低音樂說明、放大字無截斷，並實測 VoiceOver 數值與單位。
 截圖不證明音訊節拍；0.18 秒 WAV、10 秒內各間隔的時間點／聲數與取消／改值由 Core 測試，

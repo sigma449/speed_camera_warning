@@ -90,6 +90,7 @@ struct RootView: View {
         }
         .task {
             await runPageSwitchTest()
+            await SpeechProbe.runIfRequested()
             // 剛啟動時畫面還沒準備好，太早開 sheet 或改地圖範圍會被系統忽略，稍等一下再做（CI 截圖用的啟動參數）。
             guard model.initialSearchQuery != nil || model.initialMapRegion != nil
                     || model.initialPreviewTarget != nil || model.initialShowSettings

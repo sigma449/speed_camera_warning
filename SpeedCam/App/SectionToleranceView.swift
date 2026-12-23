@@ -41,14 +41,17 @@ struct SectionToleranceView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
-                Button(selected.count == filteredGroups.count && !filteredGroups.isEmpty ? "取消全選" : "全選") {
-                    if selected.count == filteredGroups.count {
-                        selected.removeAll()
+                // 只動畫面上列出來的；搜尋前選好的留著
+                let shown = Set(filteredGroups.map(\.id))
+                let allSelected = !shown.isEmpty && shown.isSubset(of: selected)
+                Button(allSelected ? "取消全選" : "全選") {
+                    if allSelected {
+                        selected.subtract(shown)
                     } else {
-                        selected = Set(filteredGroups.map(\.id))
+                        selected.formUnion(shown)
                     }
                 }
-                .disabled(filteredGroups.isEmpty)
+                .disabled(shown.isEmpty)
             }
             ToolbarItem(placement: .bottomBar) {
                 Menu {

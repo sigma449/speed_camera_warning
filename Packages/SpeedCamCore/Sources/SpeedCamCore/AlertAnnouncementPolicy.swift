@@ -35,6 +35,39 @@ public struct SpeechPlaybackState: Sendable {
     }
 }
 
+/// 插播時舊的語音念到字尾才停；停下來之前就交給語音引擎的新語音，可能跟舊的一起被清掉。
+/// 所以先留在這裡，等舊的停了再依序送出。
+public struct SpeechHold<Utterance> {
+    private var held: [Utterance] = []
+    /// 正在等舊的停下來。
+    public private(set) var isWaiting = false
+
+    public init() {}
+
+    /// 插播：之前留著的不念了，只留這一句。
+    public mutating func interrupt(with utterance: Utterance) {
+        held = [utterance]
+        isWaiting = true
+    }
+
+    /// 回傳是否可以直接交給語音引擎；還在等就排在後面。
+    public mutating func passes(_ utterance: Utterance) -> Bool {
+        if isWaiting { held.append(utterance) }
+        return !isWaiting
+    }
+
+    /// 舊的停了（或等太久）：依序交出留著的語音。
+    public mutating func release() -> [Utterance] {
+        defer { reset() }
+        return held
+    }
+
+    public mutating func reset() {
+        held = []
+        isWaiting = false
+    }
+}
+
 /// 同一批先送近距／超速，再送區間、預告；跨批次的插播由 SpeechPlaybackState 保護。
 public enum AlertAnnouncementPolicy {
     public static func speech(camera: CameraAlertResult?, section: SectionResult?, speedKmh: Double?,

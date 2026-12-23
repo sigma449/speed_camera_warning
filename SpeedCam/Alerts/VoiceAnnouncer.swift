@@ -15,6 +15,8 @@ final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
     private var passPlayer: AVAudioPlayer?
     private var deactivateTask: Task<Void, Never>?
     private var playbackState = SpeechPlaybackState()
+    private var speechHold = SpeechHold<AVSpeechUtterance>()
+    private var speechHoldTimeout: Task<Void, Never>?
     private var fixedBeepSchedule = FixedCameraBeepSchedule()
     private var fixedBeepPlayer: AVAudioPlayer?
     private var fixedBeepPulsePlayer: AVAudioPlayer?
@@ -60,12 +62,40 @@ final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
         utterance.voice = voice
         utterance.rate = 0.53
         utterance.volume = 1.0
-        if playbackState.submit(ObjectIdentifier(utterance), priority: priority,
-                                urgent: urgent, isSpeaking: synthesizer.isSpeaking) {
-            synthesizer.stopSpeaking(at: .word)
-        }
+        // 舊的已經在停了就不算還在念，同一批的第二句緊急語音才不會把第一句換掉
+        let interrupts = playbackState.submit(ObjectIdentifier(utterance), priority: priority, urgent: urgent,
+                                              isSpeaking: synthesizer.isSpeaking && !speechHold.isWaiting)
         updateFixedBeepVolume()
-        synthesizer.speak(utterance)
+        if interrupts {
+            interruptSpeech(with: utterance)
+        } else if speechHold.passes(utterance) {
+            synthesizer.speak(utterance)
+        }
+    }
+
+    /// 舊的念到字尾才停；真的停了才送出新的，否則新的可能跟舊的一起被清掉。
+    private func interruptSpeech(with utterance: AVSpeechUtterance) {
+        let alreadyStopping = speechHold.isWaiting
+        speechHold.interrupt(with: utterance)
+        guard !alreadyStopping else { return }
+        guard synthesizer.stopSpeaking(at: .word) || synthesizer.isSpeaking else {
+            speakHeld()
+            return
+        }
+        speechHoldTimeout = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard !Task.isCancelled, let self, self.speechHold.isWaiting else { return }
+            // 近距提醒不能一直等：系統沒回報就直接切斷
+            Logger(subsystem: "tw.speedcammap.app", category: "speech").error("舊語音 1 秒內沒有回報停止")
+            self.synthesizer.stopSpeaking(at: .immediate)
+            self.speakHeld()
+        }
+    }
+
+    private func speakHeld() {
+        speechHoldTimeout?.cancel()
+        speechHoldTimeout = nil
+        for utterance in speechHold.release() { synthesizer.speak(utterance) }
     }
 
     func synchronizeFixedCameraBeep(target: CameraTarget?, fix: VehicleFix?,
@@ -221,6 +251,9 @@ final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
 
     func stopAll() {
         playbackState.reset()
+        speechHold.reset()
+        speechHoldTimeout?.cancel()
+        speechHoldTimeout = nil
         synthesizer.stopSpeaking(at: .immediate)
         beepPlayer?.stop()
         passPlayer?.stop()
@@ -264,7 +297,8 @@ final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
         if let playback = fixedBeepSchedule.playback,
            FixedCameraBeepSchedule.keepsAudioDuckedBetweenBeeps(interval: playback.interval),
            fixedBeepPlayer != nil { return }
-        let busy = synthesizer.isSpeaking || (beepPlayer?.isPlaying ?? false) || (passPlayer?.isPlaying ?? false)
+        let busy = synthesizer.isSpeaking || speechHold.isWaiting
+            || (beepPlayer?.isPlaying ?? false) || (passPlayer?.isPlaying ?? false)
             || (fixedBeepPulsePlayer?.isPlaying ?? false)
         guard !busy else {
             scheduleDeactivate(after: 0.5)
@@ -280,18 +314,20 @@ final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor [weak self] in
-            self?.playbackState.finish(ObjectIdentifier(utterance))
-            self?.updateFixedBeepVolume()
-            self?.scheduleDeactivate(after: 0.4)
-        }
+        Task { @MainActor [weak self] in self?.speechEnded(utterance, result: "finished") }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor [weak self] in
-            self?.playbackState.finish(ObjectIdentifier(utterance))
-            self?.updateFixedBeepVolume()
-            self?.scheduleDeactivate(after: 0.4)
-        }
+        Task { @MainActor [weak self] in self?.speechEnded(utterance, result: "cancelled") }
+    }
+
+    private func speechEnded(_ utterance: AVSpeechUtterance, result: String) {
+        // 只記字數、不記內容；CI 靠這行確認插播的語音有念完
+        Logger(subsystem: "tw.speedcammap.app", category: "speech")
+            .notice("\(result, privacy: .public) \(utterance.speechString.count)")
+        playbackState.finish(ObjectIdentifier(utterance))
+        if speechHold.isWaiting { speakHeld() }
+        updateFixedBeepVolume()
+        scheduleDeactivate(after: 0.4)
     }
 }

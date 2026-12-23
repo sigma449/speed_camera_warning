@@ -114,16 +114,7 @@ struct SettingsView: View {
                 }
 
 
-                Section {
-                    distanceStepper("一般道路・預告", value: $model.settings.generalPreDistance, range: 100...800)
-                    distanceStepper("一般道路・近距", value: $model.settings.generalNearDistance, range: 50...300)
-                    distanceStepper("快速道路・預告", value: $model.settings.fastPreDistance, range: 300...1_500)
-                    distanceStepper("快速道路・近距", value: $model.settings.fastNearDistance, range: 100...600)
-                } header: {
-                    Text("提醒距離")
-                } footer: {
-                    Text("照相點速限 \(model.settings.fastRoadSpeedLimit) 以上視為快速道路或高速公路。法規規定警告標誌設在照相點前：一般道路 100～300 公尺、快速道路與高速公路 300～1,000 公尺。")
-                }
+                AlertDistanceSettings(settings: $model.settings)
 
                 OverspeedWarningSettings(settings: $model.settings)
 
@@ -231,12 +222,6 @@ struct SettingsView: View {
     private func restartForLanguage() {
         model.prepareForRelaunch()
         AppRelauncher.closeToHomeScreen()
-    }
-
-    private func distanceStepper(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        Stepper(value: value, in: range, step: 50) {
-            LabeledValue(title, value: "\(Int(value.wrappedValue)) m")
-        }
     }
 }
 
@@ -361,6 +346,29 @@ struct SpeedMotionSettings: View {
     }
 }
 
+private struct AlertDistanceSettings: View {
+    @Binding var settings: AlertSettings
+
+    var body: some View {
+        Section {
+            stepper("一般道路・預告", value: $settings.generalPreDistance, range: settings.generalPreRange)
+            stepper("一般道路・近距", value: $settings.generalNearDistance, range: settings.generalNearRange)
+            stepper("快速道路・預告", value: $settings.fastPreDistance, range: settings.fastPreRange)
+            stepper("快速道路・近距", value: $settings.fastNearDistance, range: settings.fastNearRange)
+        } header: {
+            Text("提醒距離")
+        } footer: {
+            Text("照相點速限 \(settings.fastRoadSpeedLimit) 以上視為快速道路或高速公路。法規規定警告標誌設在照相點前：一般道路 100～300 公尺、快速道路與高速公路 300～1,000 公尺。近距一定比預告近至少 50 公尺，調不動時先調另一個。")
+        }
+    }
+
+    private func stepper(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
+        Stepper(value: value, in: range, step: 50) {
+            LabeledValue(title, value: "\(Int(value.wrappedValue)) m")
+        }
+    }
+}
+
 private struct OverspeedWarningSettings: View {
     @Binding var settings: AlertSettings
     @Environment(\.sizeCategory) private var textSize
@@ -423,16 +431,20 @@ struct BeepSettingsGalleryView: View {
             scenario = ""
         }
         let value = ["min": 0.5, "default": AlertSettings.defaultOverspeedBeepInterval, "max": 10.0][scenario]
-        valid = value != nil
+        valid = value != nil || scenario == "distances"
         var sample = AlertSettings()
         if let value { sample.overspeedBeepInterval = value }
+        // 一般道路的近距已經調到最遠：「近距＋」「預告−」都按不動
+        if scenario == "distances" { sample.generalNearDistance = sample.generalNearRange.upperBound }
         _settings = State(initialValue: sample)
     }
 
     var body: some View {
         AdaptiveNavigationStack {
             Form {
-                if valid {
+                if scenario == "distances" {
+                    AlertDistanceSettings(settings: $settings)
+                } else if valid {
                     OverspeedWarningSettings(settings: $settings)
                 } else {
                     Text("無效的嗶聲設定 gallery 情境：\(scenario)")

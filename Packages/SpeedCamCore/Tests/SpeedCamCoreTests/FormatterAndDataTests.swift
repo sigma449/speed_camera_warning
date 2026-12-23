@@ -259,6 +259,27 @@ final class AlertAnnouncementPolicyTests: XCTestCase {
         XCTAssertTrue(state.submit(ObjectIdentifier(navigation), priority: .navigation, urgent: true, isSpeaking: true))
     }
 
+    /// 插播的語音要等舊的停下來才送出，同一批後面的排在它後面。
+    func testInterruptingSpeechIsHeldUntilTheOldOneStops() {
+        var hold = SpeechHold<String>()
+        XCTAssertTrue(hold.passes("導航"))
+        hold.interrupt(with: "近距")
+        XCTAssertTrue(hold.isWaiting)
+        XCTAssertFalse(hold.passes("區間"))
+        XCTAssertEqual(hold.release(), ["近距", "區間"])
+        XCTAssertFalse(hold.isWaiting)
+        XCTAssertTrue(hold.passes("導航"))
+        XCTAssertEqual(hold.release(), [])
+
+        hold.interrupt(with: "區間")
+        hold.interrupt(with: "近距")
+        XCTAssertEqual(hold.release(), ["近距"], "更緊急的換掉還沒念的")
+        hold.interrupt(with: "近距")
+        hold.reset()
+        XCTAssertFalse(hold.isWaiting)
+        XCTAssertEqual(hold.release(), [], "停止巡航後不能再念")
+    }
+
     func testCriticalSpeechKeepsBeepDuckedUntilAllCriticalUtterancesFinishOrStop() {
         var state = SpeechPlaybackState()
         let near = Utterance(), overspeed = Utterance(), navigation = Utterance()
@@ -481,6 +502,41 @@ final class DatabaseTests: XCTestCase {
         XCTAssertEqual(s.sectionTolerance(forGroup: "bad"), 20, "超過上限 20 會被夾住")
         XCTAssertEqual(s.sectionTolerance(forGroup: "none"), 10)
         XCTAssertEqual(s.sectionTolerance(forGroup: nil), 10)
+    }
+
+    func testNearStageCannotBeSetFartherThanPreStage() {
+        var s = AlertSettings()
+        XCTAssertEqual(s.generalPreRange, 150...800)
+        XCTAssertEqual(s.generalNearRange, 50...250)
+        XCTAssertEqual(s.fastPreRange, 300...1_500)
+        XCTAssertEqual(s.fastNearRange, 100...550)
+        s.generalPreDistance = 100
+        s.generalNearDistance = 50
+        XCTAssertEqual(s.generalNearRange, 50...50, "預告最近時，近距只剩一格")
+        s.generalPreDistance = 800
+        s.generalNearDistance = 300
+        s.fastNearDistance = 600
+        XCTAssertEqual(s.generalNearRange, 50...300)
+        XCTAssertEqual(s.generalPreRange, 350...800)
+        XCTAssertEqual(s.fastPreRange, 650...1_500)
+    }
+
+    /// 舊版可以存成近距比預告遠；讀進來要分得出兩段，而且最早的提醒不能變近。
+    func testOldSettingsWithNearBeyondPreAreReordered() throws {
+        let cases: [(pre: Double, near: Double, expectedPre: Double, expectedNear: Double)] = [
+            (100, 300, 300, 100), (300, 300, 300, 250), (100, 100, 100, 50), (350, 320, 350, 300), (300, 100, 300, 100),
+        ]
+        for (pre, near, expectedPre, expectedNear) in cases {
+            let json = #"{"generalPreDistance": \#(pre), "generalNearDistance": \#(near)}"#
+            let s = try JSONDecoder().decode(AlertSettings.self, from: Data(json.utf8))
+            XCTAssertEqual(s.generalPreDistance, expectedPre, "\(pre)／\(near)")
+            XCTAssertEqual(s.generalNearDistance, expectedNear, "\(pre)／\(near)")
+            XCTAssertTrue(s.generalPreRange.contains(s.generalPreDistance))
+            XCTAssertTrue(s.generalNearRange.contains(s.generalNearDistance))
+        }
+        let fast = try JSONDecoder().decode(AlertSettings.self,
+            from: Data(#"{"fastPreDistance": 300, "fastNearDistance": 600}"#.utf8))
+        XCTAssertEqual([fast.fastPreDistance, fast.fastNearDistance], [600, 300])
     }
 
     func testThresholdSelection() {

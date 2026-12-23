@@ -56,12 +56,12 @@ jobs:
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@v4
-        if: inputs.task != 'stress' && (inputs.task != 'probe' || inputs.mode == 'replay')
+        if: inputs.task != 'stress' && !startsWith(inputs.task, 'speech') && (inputs.task != 'probe' || inputs.mode == 'replay')
         with:
           name: ci-data
           path: build/ci-data
       - name: 核對並安裝本輪資料，不重新下載
-        if: inputs.task != 'stress' && (inputs.task != 'probe' || inputs.mode == 'replay')
+        if: inputs.task != 'stress' && !startsWith(inputs.task, 'speech') && (inputs.task != 'probe' || inputs.mode == 'replay')
         run: |
           args=()
           if [[ "${CI_TASK}" == ipa ]]; then args+=(--release); fi

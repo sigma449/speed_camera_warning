@@ -26,8 +26,8 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
         assert not any("-route-" in path.name or "3d" in path.name for path in images)
         assert not any(path.name == demo_speed or path.name.startswith(f"{speed_prefix}-") for path in images)
     elif profile == "full":
-        # 路線記錄快速道路・高架（2026-12-22）：設定＋7 個捲到該區塊的情境 × 2 種字級
-        assert len(images) == (139 if ios15 else 184)
+        # 提醒距離上下限（2026-12-23）：一般與放大字各一張
+        assert len(images) == (141 if ios15 else 186)
         assert (tmp_path / "screenshots" / demo_speed).exists()
         assert not any(path.name.startswith(("35-", "36-", "37-", "38-", "ios15-14-", "ios15-16-")) for path in images)
         prefix = "ios15-17-user-camera" if entry == "ios15-run.sh" else "47-user-camera"
@@ -77,7 +77,7 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
                          "33b-banners-navigation-camera-badge-large-text-375",
                          "50b-banners-navigation-overspeed-badge-large-text-375"):
                 assert (tmp_path / "screenshots" / f"{name}.png").exists()
-        for scenario in ("min", "default", "max"):
+        for scenario in ("min", "default", "max", "distances"):
             for text in ("normal", "large-text"):
                 assert (tmp_path / "screenshots" / f"{beep_prefix}-{scenario}-{text}-375.png").exists()
     else:
