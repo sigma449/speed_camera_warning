@@ -63,7 +63,7 @@ Linux 準備 ci-data
 
 `test=speech` 在 iOS 26 與 iPhone 7／iOS 15.5 模擬器用 Release 版開 App 的 `-speechProbe all`，再重開 20 次各測一種情境的第一次插播：
 導航念到一半時插播「100公尺，超速」和區間語音。`app` 是正式寫法、`cutoff` 不等就切斷、`restart` 停止後馬上再念；
-`reuseWord`／`reuseCut` 是切斷後繼續用同一個語音引擎的對照組，只印結果。`scripts\ci\speech-check.py` 只看系統回報的時間：
+`reuseWord`／`reuseCut` 是切斷後繼續用同一個語音引擎的對照組，只印結果（2026-12-23：iOS 26 剛開 App 時 `reuseCut` 5／5 次晚約 6 秒，iOS 15 正常）。`scripts\ci\speech-check.py` 只看系統回報的時間：
 兩句緊急語音沒有依序在 9 秒內念完、舊語音 2 秒內沒停、排隊的舊語音仍念出來、或還沒念完就關掉音訊就失敗。
 iOS 26 對切斷的句子也回報「念完」，所以看多久停下來、不看名稱。log 只記字數，證據是 `speech-ios26-evidence`／`speech-ios15-evidence` 的 `speech.log`。
 **不錄音，不能證明實機聽起來如何**。不下載照相點資料。
@@ -123,6 +123,10 @@ CI 的截圖 `auto`：App／Shared／Widget／`scripts/ci`／`project.yml` 改�
 
 沒有縮短展示倒數或外部服務等待。UI-ready 缺失仍警告拍圖；**App 存活查不到、程序被換掉或截圖失敗則失敗**。
 PNG 存在不代表 App 存活，也不代表人工看圖、POI／長按手勢、語音或 CarPlay 已驗收。
+
+**已知缺口（2026-12-24）**：iOS 26 模擬器剛開機的前幾分鐘，偶爾有 1～2 次啟動超過 10 秒還沒執行到 App 寫第一行紀錄的地方；
+截圖固定等 8～10 秒就拍，會拍到全白或主畫面，程序還在所以檢查照樣通過。`5062dc6`、`c3efa61`、`aad15ae`、`3d69c12`、`5cc0b29`、`0fc91fa` 都遇過，只出現在最前面的 `01*`。
+看圖先看 `01*`；`ios26-evidence` 的 `app-log.log` 沒有該 PID 的 `arguments:` 那行，就是還沒開始執行。原因是模擬器太忙，還是 App 啟動時在等語音等系統服務，還沒查。
 
 ### H12／H13 我的照相點截圖
 
