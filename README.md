@@ -52,6 +52,7 @@ Shared/                     App 與 Widget 共用的 Live Activity 資料模型�
 Packages/SpeedCamCore/      核心邏輯（純 Swift，可在 Linux 測試）
   GeoMath / SpatialIndex    地理計算、空間索引
   CameraAlertEngine         兩段提醒、超速、方向判斷、冷卻
+  TurnBackDetector          通過後又往回開的判斷
   SectionSpeedTracker       區間測速倒數與語音時點
   RouteProgress             逐向導航進度、偏離路線偵測
   AnnouncementFormatter     中文語音文字

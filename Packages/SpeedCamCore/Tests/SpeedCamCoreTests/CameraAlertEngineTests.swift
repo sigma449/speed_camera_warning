@@ -610,6 +610,51 @@ final class CameraAlertEngineTests: XCTestCase {
         XCTAssertFalse(events.contains { $0.event.isOverspeedStarted || $0.event.isBeep })
     }
 
+    /// 過了雙向或方向不明的照相點再迴轉回來，要重新提醒；有取締方向的照相點不管對向。
+    func testTwoWayCamerasAlertAgainAfterTurningBack() {
+        let point = GeoMath.destination(from: origin, bearing: 0, distance: 1_000)
+        func twoWay(_ type: CameraType, axis: Double?) -> Camera {
+            Camera(id: "two-way", type: type, lat: point.lat, lon: point.lon, speedLimit: 50, address: "測試路", axis: axis)
+        }
+        let tracks: [(name: String, segments: [(bearing: Double, speedKmh: Double, seconds: Int)], alertsBefore: Double)] = [
+            ("同一條路迴轉", [(0, 60, 75), (180, 60, 75)], 180),
+            ("分隔島對向隔 30 公尺", [(0, 60, 75), (90, 36, 3), (180, 60, 75)], 150),
+            ("右轉繞一圈，從前面路口轉回來", [(0, 60, 63), (90, 40, 9), (0, 40, 18), (270, 40, 9), (180, 60, 75)], 150),
+        ]
+        for (name, segments, alertsBefore) in tracks {
+            for cam in [twoWay(.fixed, axis: 0), twoWay(.fixed, axis: nil), twoWay(.redLight, axis: 0), twoWay(.mobile, axis: 0)] {
+                let label = "\(name)／\(cam.type.rawValue)／\(cam.axis == nil ? "方向不明" : "雙向")"
+                let events = runAlerts(engine([cam]), segmentedTrack(from: origin, segments: segments))
+                let pres = events.filter { $0.event.isPre }
+                XCTAssertEqual(pres.count, 2, label)
+                XCTAssertGreaterThan(pres.last?.event.distance ?? 0, alertsBefore, "\(label)：回程要提早提醒")
+                XCTAssertEqual(events.filter { $0.event.isNear }.count, cam.usesTwoStageAlert ? 2 : 0, label)
+                XCTAssertEqual(events.filter { $0.event.isPassed }.count, 2, label)
+            }
+            let oneWay = runAlerts(engine([camera(north: 1_000)]), segmentedTrack(from: origin, segments: segments))
+            XCTAssertEqual(oneWay.filter { $0.event.isPre }.count, 1, "\(name)：只取締北向")
+            XCTAssertEqual(oneWay.filter { $0.event.isPassed }.count, 1, name)
+        }
+    }
+
+    /// 停在照相點後面等紅燈時定位會飄，往前開、轉彎或開遠都不能當成迴轉。
+    func testStoppingOrTurningAfterTwoWayCameraDoesNotAlertAgain() {
+        let point = GeoMath.destination(from: origin, bearing: 0, distance: 1_000)
+        let cam = Camera(id: "two-way", type: .fixed, lat: point.lat, lon: point.lon, speedLimit: 50, address: "測試路")
+        let e = engine([cam])
+        var events = runAlerts(e, segmentedTrack(from: origin, segments: [(0, 60, 64)]))
+        let stop = GeoMath.destination(from: origin, bearing: 0, distance: 1_070)
+        for i in 0..<60 {
+            let drift = GeoMath.destination(from: stop, bearing: Double(i * 77 % 360), distance: 12)
+            events += runAlerts(e, [VehicleFix(point: drift, speedMps: 0.5, course: nil, horizontalAccuracy: 15,
+                                               timestamp: t0.addingTimeInterval(65 + Double(i)))])
+        }
+        events += runAlerts(e, segmentedTrack(from: stop, segments: [(0, 50, 20), (90, 50, 30), (0, 50, 20)],
+                                              startTime: t0.addingTimeInterval(130)))
+        XCTAssertEqual(events.filter { $0.event.isPre }.count, 1)
+        XCTAssertEqual(events.filter { $0.event.isPassed }.count, 1)
+    }
+
     func testCorrected279KDoesNotAlertInTaipei() {
         let camera = Camera(id: "13940-279", type: .fixed, lat: 23.373209, lon: 120.350715,
                             heading: 180, speedLimit: 110, address: "國道一號南向279公里")

@@ -38,6 +38,30 @@ final class SectionPathRegressionTests: XCTestCase {
         verifyForwardCompletion(mapped)
     }
 
+    /// 北宜 32.2K 過了熱點後，路自己會轉回頭：只看車頭方向就會重報（2026-12-06 實車）。
+    func testWindingRoadAfterTwoWayCameraIsNotMistakenForTurningBack() throws {
+        let camera = Camera(id: "beiyi-32.2K", type: .mobile, lat: 24.943742, lon: 121.670798,
+                            address: "臺9線32.2K雙向", axis: 4)
+        let snapshot = try fixture("sections_2026_11_07", as: Snapshot.self)
+        let path = try XCTUnwrap(snapshot.sections.first { $0.id == "beiyi-2-r" }?.path)
+        let entry = GeoMath.bearing(from: path[0], to: path[1])
+        let track = [GeoMath.destination(from: path[0], bearing: entry + 180, distance: 200)] + path
+        let total = GeoMath.length(of: track)
+        for speedKmh in [30.0, 45, 60, 75] {
+            let speed = SpeedUnit.mps(fromKmh: speedKmh)
+            let fixes = (0...Int(total / speed)).map { second -> VehicleFix in
+                let along = Double(second) * speed
+                let point = RoadSnapping.point(along: track, at: along)
+                let ahead = RoadSnapping.point(along: track, at: along + 1)
+                return VehicleFix(point: point, speedMps: speed, course: GeoMath.bearing(from: point, to: ahead),
+                                  horizontalAccuracy: 5, timestamp: t0.addingTimeInterval(Double(second)))
+            }
+            let events = runAlerts(CameraAlertEngine(index: SpatialIndex(cameras: [camera])), fixes)
+            XCTAssertEqual(events.filter { $0.event.isPre }.count, 1, "\(speedKmh) km/h")
+            XCTAssertEqual(events.filter { $0.event.isPassed }.count, 1, "\(speedKmh) km/h")
+        }
+    }
+
     func testEveryUnmappedSnapshotSectionKeepsStraightLineFallback() throws {
         let snapshot = try fixture("sections_2026_11_07", as: Snapshot.self)
         let unmapped = snapshot.sections.filter { $0.path == nil }

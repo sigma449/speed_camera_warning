@@ -96,6 +96,8 @@ public final class CameraAlertEngine {
     private struct Cooldown {
         var point: GeoPoint
         var time: Date
+        /// 雙向或方向不明的照相點：往回開就提早重新提醒。
+        var turnBack: TurnBackDetector?
     }
 
     private var tracked: [String: Tracked] = [:]
@@ -138,7 +140,7 @@ public final class CameraAlertEngine {
     /// 在車上直接記下剛通過的點，不發通過音，也不動其他目標的提醒狀態。
     public func markPassed(_ camera: Camera, at time: Date) {
         tracked[camera.id] = nil
-        cooldown[camera.id] = Cooldown(point: camera.point, time: time)
+        cooldown[camera.id] = Cooldown(point: camera.point, time: time, turnBack: turnBackDetector(for: camera))
         if overspeedCameraID == camera.id {
             isOverspeed = false
             overspeedCameraID = nil
@@ -172,6 +174,7 @@ public final class CameraAlertEngine {
         }
 
         expireCooldowns(at: fix)
+        rearmAfterTurningBack(fix: fix, heading: heading)
         updateTracked(fix: fix, heading: heading, events: &events)
         addNewCandidates(fix: fix, heading: heading)
 
@@ -332,6 +335,21 @@ public final class CameraAlertEngine {
         }
     }
 
+    /// 有取締方向的不用：迴轉後本來就不是被取締的方向，維持 1 公里／10 分鐘的冷卻。
+    private func turnBackDetector(for camera: Camera) -> TurnBackDetector? {
+        guard camera.heading == nil, let point = lastFix?.point, let course = lastCourse else { return nil }
+        return TurnBackDetector(passedAt: point, course: course)
+    }
+
+    /// 過了雙向照相點又往回開，那支照相點又在前方了，不等 1 公里或 10 分鐘。
+    private func rearmAfterTurningBack(fix: VehicleFix, heading: Double) {
+        for id in Array(cooldown.keys) {
+            if cooldown[id]?.turnBack?.isReturning(at: fix.point, course: heading) == true {
+                cooldown[id] = nil
+            }
+        }
+    }
+
     private func updateTracked(fix: VehicleFix, heading: Double, events: inout [CameraAlertEvent]) {
         for (key, var t) in tracked {
             guard isAlertable(t.camera),
@@ -352,7 +370,8 @@ public final class CameraAlertEngine {
 
             if behindAndClose || movingAwayAfterClose || passedWithoutFix {
                 tracked[key] = nil
-                cooldown[key] = Cooldown(point: t.camera.point, time: fix.timestamp)
+                cooldown[key] = Cooldown(point: t.camera.point, time: fix.timestamp,
+                                         turnBack: turnBackDetector(for: t.camera))
                 if t.camera.type != .mobile || t.phase >= .pre {
                     events.append(.passed(camera: t.camera))
                 }
