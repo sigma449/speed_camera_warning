@@ -126,6 +126,8 @@ public final class SectionSpeedTracker {
     public var lateEntryDistance: Double = 300
     /// 判斷「走在區間路線上」的橫向距離（公尺）。
     public var onPathDistance: Double = 50
+    /// 段內迴轉後，離區間路線這麼遠才算離開那段路，恢復正常的進入判斷（公尺）。
+    public var leftSectionDistance: Double = 200
 
     private struct Active {
         var section: SpeedSection
@@ -142,6 +144,8 @@ public final class SectionSpeedTracker {
         var isOverspeed = false
         var lastBeep: Date?
         var lastOverspeedVoice: Date?
+        /// 最後一次照距離算出來的建議時速，最後一小段沿用。
+        var suggestedKmh: Double?
         var progress: ProgressSample?
         var reverseSince: Date?
         var reverseFrom = 0.0
@@ -260,14 +264,19 @@ public final class SectionSpeedTracker {
                 clearInvalidOverspeed(&a, last: lastFix, now: fix.timestamp, events: &events)
                 active = a
             }
-            return SectionResult(events: events, status: active.map { makeStatus($0, now: fix.timestamp) },
-                                 approach: currentApproach)
+            return SectionResult(events: events, status: makeStatus(now: fix.timestamp), approach: currentApproach)
         }
         if let course = fix.course, course >= 0, fix.speedKmh >= settings.minimumSpeedForCourse {
             lastCourse = GeoMath.normalize(course)
         }
         recentlyFinished = recentlyFinished.filter { fix.timestamp.timeIntervalSince($0.value) < 300 }
         announcedApproach = announcedApproach.filter { fix.timestamp.timeIntervalSince($0.value) < 300 }
+        // 離開那段路就不用再等越過起點；還在路上時，段內再迴轉不能當成剛進入
+        requiresGateReentry = requiresGateReentry.filter { id in
+            sections.contains {
+                $0.id == id && RoadSnapping.distance(from: fix.point, to: $0.displayPath) <= leftSectionDistance
+            }
+        }
         let previousFix = lastFix
         lastFix = fix
 
@@ -283,10 +292,10 @@ public final class SectionSpeedTracker {
             updateApproach(fix, events: &events)
         }
 
-        guard let a = active else {
+        guard let status = makeStatus(now: fix.timestamp) else {
             return SectionResult(events: events, status: nil, approach: currentApproach)
         }
-        return SectionResult(events: events, status: makeStatus(a, now: fix.timestamp))
+        return SectionResult(events: events, status: status)
     }
 
     /// 沒有新定位時（隧道、訊號差）由 App 每秒呼叫，依最後的車速和時間推算。
@@ -313,7 +322,7 @@ public final class SectionSpeedTracker {
             a.reverseSamples = 0
             a.progress = nil
             active = a
-            return SectionResult(events: events, status: makeStatus(a, now: now, assumedSpeed: last.speedMps))
+            return SectionResult(events: events, status: makeStatus(now: now, assumedSpeed: last.speedMps))
         }
         guard approaching != nil else { return nil }
         return SectionResult(events: events, status: nil, approach: currentApproach)
@@ -758,6 +767,7 @@ public final class SectionSpeedTracker {
         let minimum = a.section.minimumSeconds(atKmh: limit) * (1 + settings.sectionSafetyMargin)
         guard minimum != a.minimumSeconds else { return false }
         a.minimumSeconds = minimum
+        a.suggestedKmh = nil
         let remaining = minimum - now.timeIntervalSince(a.startTime)
         a.pendingMilestones = Self.milestones(forMinimumSeconds: minimum,
                                               finalCountdown: settings.sectionFinalCountdown)
@@ -775,8 +785,15 @@ public final class SectionSpeedTracker {
         }
     }
 
+    /// 剩這麼短就沿用前一個建議時速（公尺）。GPS 累計距離常比公告長度長（2026-12-06 北宜實車多 1～5%），
+    /// 還沒到終點就算成沒有路了，照算會一路掉到 0。
+    private func suggestionHoldDistance(for section: SpeedSection) -> Double {
+        min(500, max(100, section.lengthMeters * 0.05))
+    }
+
     /// assumedSpeed：沒有定位時，用最後的車速推算這段時間走了多遠（不影響累計的 traveled）。
-    private func makeStatus(_ a: Active, now: Date, assumedSpeed: Double = 0) -> SectionStatus {
+    private func makeStatus(now: Date, assumedSpeed: Double = 0) -> SectionStatus? {
+        guard let a = active else { return nil }
         let elapsed = max(0, now.timeIntervalSince(a.startTime))
         let remaining = max(0, a.minimumSeconds - elapsed)
         let traveled = a.traveled + max(0, assumedSpeed) * max(0, now.timeIntervalSince(a.lastTime))
@@ -786,6 +803,11 @@ public final class SectionSpeedTracker {
         var suggested = limit
         if remaining > 0.5 {
             suggested = min(limit, SpeedUnit.kmh(fromMps: remainingMeters / remaining))
+            if remainingMeters < suggestionHoldDistance(for: a.section), let last = a.suggestedKmh {
+                suggested = max(suggested, last)
+            } else {
+                active?.suggestedKmh = suggested
+            }
         }
         return SectionStatus(section: a.section, startTime: a.startTime, elapsed: elapsed,
                              minimumSeconds: a.minimumSeconds, remainingSeconds: remaining,

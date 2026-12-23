@@ -247,6 +247,46 @@ final class SectionSpeedTrackerTests: XCTestCase {
         XCTAssertTrue(statuses.allSatisfy { $0.suggestedMaxKmh <= 70 + 1e-9 })
     }
 
+    /// GPS 累計比公告長度長時，還沒到終點就會算成沒有路了；最後一小段沿用前一個建議時速，不能掉到 0。
+    func testSuggestedSpeedDoesNotDropToZeroNearTheEnd() throws {
+        var s = section(length: 3_000, limit: 60)
+        s.lengthMeters = 2_900
+        func drive(_ settings: AlertSettings, seconds: Int) -> (SectionSpeedTracker, [SectionStatus]) {
+            let tracker = SectionSpeedTracker(sections: [s], settings: settings)
+            let track = straightTrack(from: origin, bearing: 0, speedKmh: 80, seconds: seconds)
+            return (tracker, track.compactMap { tracker.process($0).status })
+        }
+        let (_, statuses) = drive(strictSettings(), seconds: 143)
+        XCTAssertEqual(statuses.last?.remainingMeters, 0, "這時實際還沒到終點")
+        XCTAssertGreaterThan(statuses.last?.remainingSeconds ?? 0, 30)
+        let held = try XCTUnwrap(statuses.last { $0.remainingMeters >= 145 })
+        XCTAssertEqual(held.suggestedMaxKmh, SpeedUnit.kmh(fromMps: held.remainingMeters / held.remainingSeconds), accuracy: 0.01)
+        for status in statuses where status.remainingMeters < 145 {
+            XCTAssertEqual(status.suggestedMaxKmh, held.suggestedMaxKmh, accuracy: 0.01)
+        }
+
+        // 最後一段停下來等，時間夠了就照實際算的放寬；沒有定位時也不掉到 0
+        let (waiting, before) = drive(strictSettings(), seconds: 138)
+        let point = GeoMath.destination(from: origin, bearing: 0, distance: SpeedUnit.mps(fromKmh: 80) * 138)
+        let stopped = try XCTUnwrap(waiting.process(VehicleFix(point: point, speedMps: 0, course: 0,
+            timestamp: t0.addingTimeInterval(183))).status)
+        XCTAssertGreaterThan(stopped.suggestedMaxKmh, try XCTUnwrap(before.last).suggestedMaxKmh + 5)
+        let (tunnel, inTunnel) = drive(strictSettings(), seconds: 138)
+        let ticked = try XCTUnwrap(tunnel.tick(now: t0.addingTimeInterval(148))?.status)
+        XCTAssertEqual(ticked.remainingMeters, 0)
+        XCTAssertEqual(ticked.suggestedMaxKmh, try XCTUnwrap(inTunnel.last).suggestedMaxKmh, accuracy: 0.01)
+
+        // 途中改嚴容許值要馬上重算，不能沿用舊的高數字
+        var loose = strictSettings()
+        loose.sectionToleranceKmh = 20
+        let (changed, high) = drive(loose, seconds: 138)
+        XCTAssertGreaterThan(try XCTUnwrap(high.last).suggestedMaxKmh, 40)
+        changed.settings.sectionToleranceKmh = 0
+        let strict = try XCTUnwrap(changed.process(VehicleFix(point: point, speedMps: 22, course: 0,
+            timestamp: t0.addingTimeInterval(139))).status)
+        XCTAssertLessThan(strict.suggestedMaxKmh, 15)
+    }
+
     func testOppositeDirectionDoesNotEnter() {
         let s = section()
         // 從終點北方往南開，經過起點時方向相反
@@ -796,6 +836,20 @@ final class SectionSpeedTrackerTests: XCTestCase {
         XCTAssertEqual(events.filter { if case .entered = $0.event { return true }; return false }.count, 2)
         XCTAssertEqual(events.filter { if case .aborted = $0.event { return true }; return false }.count, 1)
         XCTAssertTrue(tracker.isActive)
+    }
+
+    /// 段內迴轉後要重新越過起點才算進入；離開那段路再回來，就跟平常一樣可以在起點後 300 公尺內補進入。
+    func testLeavingTheRoadAfterReversalRestoresNormalEntry() {
+        let reversed: [(bearing: Double, speedKmh: Double, seconds: Int)] = [(0, 60, 60), (180, 60, 36)]
+        func entries(_ rest: [(bearing: Double, speedKmh: Double, seconds: Int)]) -> Int {
+            let events = runSections(SectionSpeedTracker(sections: [mappedSection()]),
+                                     segmentedTrack(from: origin, segments: reversed + rest))
+            XCTAssertEqual(events.filter { if case .aborted = $0.event { return true }; return false }.count, 1)
+            return events.filter { if case .entered = $0.event { return true }; return false }.count
+        }
+        XCTAssertEqual(entries([(0, 60, 10)]), 1, "還在那段路上再迴轉，不能當成剛進入")
+        XCTAssertEqual(entries([(90, 60, 6), (270, 60, 6), (0, 60, 10)]), 1, "只離開 100 公尺還不算")
+        XCTAssertEqual(entries([(90, 60, 24), (270, 60, 24), (0, 60, 10)]), 2, "離開 400 公尺再回來")
     }
 
     func testForwardHairpinDoesNotAbort() {
