@@ -104,6 +104,11 @@ final class TripRecorder {
         append(TripLog.row(time: time, absoluteAltitude: absoluteAltitude, accuracy: accuracy, precision: precision))
     }
 
+    /// App 自己的 CPU／記憶體（`ResourceRecorder` 每 10 秒一列）。
+    func record(resources: ResourceSample, time: Date) {
+        append(TripLog.row(time: time, resources: resources))
+    }
+
     func record(note: String, time: Date = Date()) {
         append(TripLog.row(time: time, note: note))
     }

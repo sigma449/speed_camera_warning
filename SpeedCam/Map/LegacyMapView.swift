@@ -23,7 +23,12 @@ struct LegacyMapView: UIViewRepresentable {
     let highlightedCameraID: String?
     @Binding var selectedCameraID: String?
     let routeLine: RouteLine?
+    /// 導航中已經走過的路段，灰色蓋在藍線上。
+    let traveledLine: MKPolyline?
     let appearance: MapAppearance
+    let baseStyle: MapBaseStyle
+    /// 底圖深淺由地圖樣式決定，不跟著整個 App 的深色外觀。
+    let isDark: Bool
     let canSelectPlace: Bool
     let pin: Pin?
     let sections: [SpeedSection]
@@ -44,15 +49,9 @@ struct LegacyMapView: UIViewRepresentable {
         map.showsUserLocation = true
         map.showsCompass = true
         map.showsScale = true
-        map.showsTraffic = true
-        map.pointOfInterestFilter = .includingAll
-        if #available(iOS 16, *), appearance.emphasis == .muted {
-            let configuration = MKStandardMapConfiguration()
-            configuration.emphasisStyle = .muted
-            configuration.pointOfInterestFilter = .includingAll
-            configuration.showsTraffic = true
-            map.preferredConfiguration = configuration
-        }
+        Self.apply(baseStyle, emphasis: appearance.emphasis, to: map, switching: false)
+        context.coordinator.appliedStyle = baseStyle
+        map.overrideUserInterfaceStyle = isDark ? .dark : .light
         // 目前位置的圓點跟著 tintColor，不設定的話會變成 App 的強調色（黃色），和照相點的黃色混淆
         map.tintColor = .systemBlue
         context.coordinator.attachGestures(to: map)
@@ -61,7 +60,33 @@ struct LegacyMapView: UIViewRepresentable {
 
     func updateUIView(_ map: MKMapView, context: Context) {
         context.coordinator.parent = self
+        if context.coordinator.appliedStyle != baseStyle {
+            Self.apply(baseStyle, emphasis: appearance.emphasis, to: map, switching: true)
+            context.coordinator.appliedStyle = baseStyle
+        }
+        let interfaceStyle: UIUserInterfaceStyle = isDark ? .dark : .light
+        if map.overrideUserInterfaceStyle != interfaceStyle { map.overrideUserInterfaceStyle = interfaceStyle }
         context.coordinator.sync(map)
+    }
+
+    /// 底圖樣式。道路優先：只留少數地標、不畫 3D 建物。深淺另外設定。
+    /// iOS 16 起有 overlay 時 `showsBuildings` 不一定有效，平面改靠 `elevationStyle = .flat`。
+    private static func apply(_ style: MapBaseStyle, emphasis: MapEmphasis, to map: MKMapView, switching: Bool) {
+        let places: MKPointOfInterestFilter = style.focusesOnRoads
+            ? MKPointOfInterestFilter(including: MapBaseStyle.keptPlaceCategories) : .includingAll
+        map.showsTraffic = true
+        map.pointOfInterestFilter = places
+        // Apple 原樣、非淡化時維持 MKMapView 原本的設定；只有從其他樣式切回來才重設成標準設定。
+        if #available(iOS 16, *), style.focusesOnRoads || emphasis == .muted || switching {
+            let configuration = MKStandardMapConfiguration()
+            configuration.emphasisStyle = emphasis == .muted ? .muted : .default
+            if style.focusesOnRoads { configuration.elevationStyle = .flat }
+            configuration.pointOfInterestFilter = places
+            configuration.showsTraffic = true
+            map.preferredConfiguration = configuration
+        }
+        // 換設定可能重設建物顯示，最後再設一次
+        map.showsBuildings = !style.focusesOnRoads
     }
 
     // MARK: - Coordinator
@@ -69,10 +94,12 @@ struct LegacyMapView: UIViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, MKMapViewDelegate, UIGestureRecognizerDelegate {
         var parent: LegacyMapView
+        var appliedStyle: MapBaseStyle?
 
         private var cameraAnnotations: [String: CameraAnnotation] = [:]
         private var highlightedID: String?
         private var routeOverlay: MKPolyline?
+        private var traveledOverlay: MKPolyline?
         private var routeCasingOverlay: MKPolyline?
         private var routeIsPreview = false
         private var routeStyle: RouteLineStyle = .current
@@ -135,6 +162,7 @@ struct LegacyMapView: UIViewRepresentable {
             }
             syncCameras(map)
             syncRoute(map)
+            syncTraveled(map)
             syncSections(map)
             syncPin(map)
             syncDemo(map)
@@ -182,6 +210,9 @@ struct LegacyMapView: UIViewRepresentable {
             routeStyle = style
             if let old = routeOverlay { map.removeOverlay(old) }
             if let old = routeCasingOverlay { map.removeOverlay(old) }
+            // 灰色已走路段要在藍線上面：換路線時一起拿掉，接著由 syncTraveled 重新加回最上層
+            if let old = traveledOverlay { map.removeOverlay(old) }
+            traveledOverlay = nil
             routeOverlay = line?.polyline
             routeCasingOverlay = nil
             if let new = routeOverlay {
@@ -192,6 +223,14 @@ struct LegacyMapView: UIViewRepresentable {
                 }
                 map.addOverlay(new, level: .aboveRoads)
             }
+        }
+
+        private func syncTraveled(_ map: MKMapView) {
+            let wanted = routeOverlay == nil ? nil : parent.traveledLine
+            guard wanted !== traveledOverlay else { return }
+            if let old = traveledOverlay { map.removeOverlay(old) }
+            traveledOverlay = wanted
+            if let wanted { map.addOverlay(wanted, level: .aboveRoads) }
         }
 
         private func syncSections(_ map: MKMapView) {
@@ -341,6 +380,9 @@ struct LegacyMapView: UIViewRepresentable {
             if polyline === routeCasingOverlay {
                 renderer.strokeColor = routeStyle.casingColor
                 renderer.lineWidth = RouteLineStyle.lineWidth(isPreview: routeIsPreview) + 6
+            } else if polyline === traveledOverlay {
+                renderer.strokeColor = RouteLineStyle.traveledColor
+                renderer.lineWidth = RouteLineStyle.lineWidth(isPreview: false)
             } else if polyline === routeOverlay {
                 renderer.strokeColor = routeIsPreview ? UIColor.systemBlue.withAlphaComponent(0.85) : .systemBlue
                 renderer.lineWidth = RouteLineStyle.lineWidth(isPreview: routeIsPreview)
@@ -429,6 +471,8 @@ private enum CameraMarkerImage {
             if let heading = camera.heading, let arrow {
                 cg.translateBy(x: center.x, y: center.y)
                 cg.rotate(by: CGFloat(heading) * .pi / 180)
+                // 淺色地圖上白色三角形要有深色邊才看得到
+                cg.setShadow(offset: .zero, blur: 2, color: UIColor.black.withAlphaComponent(0.9).cgColor)
                 arrow.draw(at: CGPoint(x: -arrow.size.width / 2, y: -arrowOffset - arrow.size.height / 2))
             }
         }

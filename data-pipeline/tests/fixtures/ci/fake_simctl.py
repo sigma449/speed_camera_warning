@@ -87,6 +87,6 @@ elif "log" in args and "show" in args:
         print(f"place selection ready legacy={legacy}")
         print(f"map comparison ready mode={argument('-routeComparison', 'preview')} "
               f"style={argument('-routeLineStyle', 'current')} emphasis={argument('-mapEmphasis', 'current')} "
-              f"legacy={legacy} source=demo")
+              f"legacy={legacy} source=demo map={argument('-mapStyle', 'roads')}")
 elif "screenshot" in args:
     Path(args[-1]).write_bytes(b"fake-png")

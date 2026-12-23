@@ -85,10 +85,12 @@ extension GeoPoint {
 
 extension Camera {
     var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: lat, longitude: lon) }
+    var symbolName: String { type.symbolName }
+}
 
-    /// 地圖與 Live Activity 使用的 SF Symbol。
+extension CameraType {
     var symbolName: String {
-        switch type {
+        switch self {
         case .fixed: return "camera.fill"
         case .redLight: return "exclamationmark.octagon.fill"
         case .redLightSpeed: return "camera.fill"

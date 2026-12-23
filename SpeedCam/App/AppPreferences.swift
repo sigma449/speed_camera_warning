@@ -6,11 +6,33 @@ enum AppPreferences {
     /// 開啟 App 時自動開始巡航（測速偵測）。SettingsView 用同一個 key 的 @AppStorage。
     static let autoStartCruiseKey = "autoStartCruise"
     static let bannerCombineStyleKey = "bannerCombineStyle"
+    static let mapBaseStyleKey = "mapBaseStyle"
+    static let rideRouteColorsKey = "rideRouteColors"
+    static let speedMotionStyleKey = "speedMotionStyle"
     static let tripLogEnabledKey = "tripLogEnabled"
 
     static var autoStartCruise: Bool {
         // bool(forKey:) 也接受啟動參數「-autoStartCruise NO」（CI 截圖用）
         UserDefaults.standard.object(forKey: autoStartCruiseKey) == nil ? true : UserDefaults.standard.bool(forKey: autoStartCruiseKey)
+    }
+}
+
+/// 路線記錄地圖上的路線顏色（2026-12-22 使用者：做兩種給使用者選，預設分色）。
+enum RideRouteColors: String, CaseIterable, Identifiable {
+    /// 一般道路藍、國道深灰藍、快速道路與高架淺青綠（設計圖方案 D）。
+    case byRoadType
+    /// 整條藍色，跟 2026-12-22 之前一樣；快速道路・高架只看清單和編號。
+    case singleBlue
+
+    static let defaultValue = RideRouteColors.byRoadType
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .byRoadType: return "依道路種類分色"
+        case .singleBlue: return "整條藍色"
+        }
     }
 }
 

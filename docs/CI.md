@@ -35,12 +35,28 @@ Linux 準備 ci-data
 | 只產生未簽署 IPA | `gh workflow run build-ipa.yml --repo sigma449/speed_camera_warning --ref REF` |
 | iOS 15 | `gh workflow run ios15-test.yml --repo sigma449/speed_camera_warning --ref REF -f screenshots=full` |
 | 搜尋壓測 | `gh workflow run search-stress.yml --repo sigma449/speed_camera_warning --ref REF -f runs=3` |
+| CPU／記憶體 | `gh workflow run search-stress.yml --repo sigma449/speed_camera_warning --ref REF -f test=performance` |
 | 規劃探索 | `gh workflow run route-probe.yml --repo sigma449/speed_camera_warning --ref REF -f mode=plan -f cases=scripts/ci/route-probe-cases.json` |
 | 1108 replay | `gh workflow run route-probe.yml --repo sigma449/speed_camera_warning --ref REF -f mode=replay -f cases=scripts/ci/route-replay-1108.json` |
 | 1107／隧道 replay | 上列 `cases` 改為 `scripts/ci/route-replay-1107.json`／`scripts/ci/route-replay-tunnels.json` |
 
 獨立 Build IPA／tag 打包明列「不是完整驗收通過」。`plan`／`compare` 不準備相機資料，仍是原本的探索模式，
 允許部分規劃成功；不能據此宣稱 replay 驗收通過。自訂 replay 清單至少執行共通檢查，不冒充三組指定驗收。
+
+### CPU 與記憶體
+
+`performance` 用 Release 版與同輪完整資料，在 iOS 26 與 iPhone 7／iOS 15.5 模擬器沿真實區間以約 79 km/h 模擬行駛，
+量第一次啟動（區間貼路中）、地圖、導航、測速頁各動畫、停車、切到背景，以及三段 5 分鐘長跑（地圖、測速頁、每 5 秒切換兩頁）。
+`scripts\ci\performance.py` 讀核心記錄的累計 CPU 時間與 footprint；結果在 `perf-ios26-evidence`／`perf-ios15-evidence` 的
+`performance/`：`performance.md` 總表、每 2 秒樣本、截圖、`leaks`／`vmmap`／`sample` 佐證。
+百分比以 Mac 一個核心為 100%，**只能互相比較與找異常成長，不能換算成 iPhone 的耗電、發熱或流暢度**；沒有門檻，量不到或 App 結束才失敗。
+
+- 先看「整機忙碌」：模擬器剛開機時機器滿載，App 的 CPU 時間也會跟著變大，忙碌程度差很多的兩列不能比。
+  腳本會等機器閒下來、等貼路做完才量其他情境，導航前後各量一次確認沒有順序影響。
+- `test=performance-map` 只量地圖：等貼路做完後比車頭朝上／北方朝上、反向沒有區間、導航，每項附 10 秒 `sample` 與當下最忙的程序（`*-top.txt`）。
+- `simctl location start` 不給可用的行車方向，App 只在模擬器版用前後兩點補上（`LocationProvider`，實機不編譯），才跑得到區間倒數與朝前的地圖。
+- iOS 26 另建一台全新模擬器量：映像檔內建的那台每秒約 10 次「Failed to get a device identity」，整台機器一直滿載（2026-12-17／18 三輪都有）。
+  全新的剛開機仍有 `diagnosticd`／`apsd` 等系統程序在忙，機器忙時 log 會印「最忙的程序」；iOS 26 地圖的數字仍偏高、會忽高忽低，判讀時對照整機忙碌與 `*-sample.txt`。
 
 ## 資料完整性與發布契約
 
@@ -87,12 +103,12 @@ CI 的截圖 `auto`：App／Shared／Widget／`scripts/ci`／`project.yml` 改�
 | 情境 | iOS 26 | iOS 15 |
 |---|---|---|
 | `smoke` | 5 張：啟動、設定、375 pt 照相／區間、過期卡片 | 2 張：啟動、設定 |
-| `gallery` | 橫幅（含導航＋照相 A／B）、窄版／大字、Live Activity、過期、選點、我的照相點、嗶聲滑桿、常用地點與字卡設定、行車紀錄 | 我的照相點 47 張、嗶聲滑桿 6 張、常用地點與字卡設定 14 張、行車紀錄 6 張；不載入 Live Activity |
-| `map` | 展示、地圖、選點、預覽、新舊地圖 | 對應舊地圖功能 |
+| `gallery` | 橫幅（含導航＋照相 A／B）、窄版／大字、Live Activity、過期、選點、我的照相點、嗶聲滑桿、常用地點與字卡設定、行車紀錄、路線記錄、測速頁與下排按鈕 | 我的照相點 47 張、嗶聲滑桿 6 張、常用地點與字卡設定 14 張、行車紀錄 6 張、路線記錄 8 張、測速頁與下排按鈕 27 張；不載入 Live Activity |
+| `map` | 展示（含測速頁）、地圖、選點、預覽、新舊地圖 | 對應舊地圖與測速頁 |
 | `search` | 語言候選、搜尋壓測 | 候選、搜尋壓測 |
-| `full` | 132 張；gallery＋map＋search | 87 張；不含內部對照 |
-| `styles` | 明確選取才拍 24 張內部樣式比較 | 2 張內部比較 |
-| `all` | 156 張 | 89 張 |
+| `full` | 168 張；gallery＋map＋search | 123 張；不含內部對照 |
+| `styles` | 明確選取才拍 36 張：24 張路線描邊對照＋12 張底圖樣式（淺色／深色／Apple 原樣 × 2D／3D 導航 × 新舊地圖，含灰色已走路段） | 4 張：2 張內部比較＋淺色／深色 2D |
+| `all` | 193 張 | 116 張 |
 | `none` | 只建置，不宣稱畫面驗收 | 同左 |
 
 沒有縮短展示倒數或外部服務等待。UI-ready 缺失仍警告拍圖；**App 存活查不到、程序被換掉或截圖失敗則失敗**。
@@ -184,6 +200,8 @@ iOS 26 導航＋照相對照：`29`／`49`（一般字級）、`33`／`50`（放
 
 核對 A 的底部細條與 B 的右上小牌位置，B 不應撐高導航卡；超速要有「超速！」，不只看顏色。大字可捲動，不能讓長字擋住操作。
 
+這些截圖不是操作測試：指定地點後不導航、重開後保留、改名／刪除／排序、切換樣式立即生效，仍須在 iOS 核對。
+
 ### 行車紀錄截圖
 
 兩版共用 `scripts\ci\trip-log-screenshots.sh`，`gallery`／`full`／`all` 各拍 6 張，不增加 smoke。
@@ -197,7 +215,33 @@ iOS 26 導航＋照相對照：`29`／`49`（一般字級）、`33`／`50`（放
 | `P-recording-T-375.png` | 記錄中那趟標「記錄中」，大字不截斷 |
 
 截圖不證明實際寫檔、鎖屏背景寫入、檔案保護或分享面板；這些須實機確認。
-這些截圖不是操作測試：指定地點後不導航、重開後保留、改名／刪除／排序、切換樣式立即生效，仍須在 iOS 核對。
+
+### 路線記錄截圖
+
+兩版共用 `scripts\ci\ride-screenshots.sh`，`gallery`／`full`／`all` 各拍 8 張。
+`-gallery -galleryRide recording|summary|list|empty|settings` 只用記憶體假資料，不讀寫 `Application Support\Rides`；`summary`、`summary-blue`、`summary-gps`、`summary-selected`（點一段放大）、`summary-dark`（深色地圖）、`summary-computing`、`summary-none` 再加 `-galleryMiddle` 捲到「快速道路・高架」，檔名多 `-middle`。
+檔名 `P-情境-T-375.png`：`P` 在 iOS 26 是 `53-ride`，iOS 15 是 `ios15-22-ride`；`T` 是 `normal` 或 `large-text`。
+`recording` 看計時、切換提示和右側按鈕有沒有互相擠壓；`summary` 看地圖線與起終點、數字不截斷、G 值標「估計」；
+`list`／`empty` 看每趟日期、距離、時間、最高車速與空清單說明。不證明實際記錄、存檔或確認選單，須實機確認。
+
+### 測速頁與下排按鈕截圖
+
+兩版共用 `scripts\ci\speed-page-screenshots.sh`，`gallery`／`full`／`all` 各拍 27 張，不增加 smoke。
+`-gallery -gallerySpeedPage` 和 `-gallery -galleryControls` 重用正式元件，資料只在記憶體，不啟動巡航、不讀寫個人資料。
+375 pt 寬；`P` 在 iOS 26 為 `54`，iOS 15 為 `ios15-23`；`T` 為 `normal` 或 `large-text`。字級設定或還原失敗都會報錯。
+
+| 檔名 | 情境 |
+|---|---|
+| `P-speed-情境-normal-375.png` | `cruise`、`parked`（停車，動畫停在原地）、`camera`、`overspeed`、`section`、`section-fast`、`zero`、`approach`、`tech`、`stopped`；另可用 `ahead` 看未到提醒距離 |
+| `P-motion-動畫-normal-375.png`、`P-motion-動畫-later-normal-375.png` | `road`、`sides`、`stars`、`off`（`-gallerySpeedPage section -speedMotion 動畫`，覆寫不儲存），同一次啟動隔一秒各拍一張 |
+| `P-speed-motion-settings-T-375.png` | 設定的「測速頁動畫」選項，記憶體示例 |
+| `P-speed-情境-large-text-375.png` | `camera`、`section-fast`、`stopped`、`motion-settings` |
+| `P-controls-頁-T-375.png` | `idle`：平常、記錄中、導航超速、沒巡航；`more`：更多選單與紅黃牌選取狀態 |
+
+`map`／`full`／`all` 另用 `-demo -speedPage` 在正式頁面拍 `02b-demo-speed-page.png`／`ios15-02b-demo-speed-page.png`。
+動畫只證明有畫、前後兩張不同、沒蓋到文字；`off` 兩張要一樣。流暢度、耗電、淡出過程和「減少動態效果」要實機看。
+看真圖時核對各狀態車速都在螢幕正中央，超速和沒巡航沒有動畫、其他狀態都有，iPhone 7 放大字不蓋住車速／按鈕，朝向提示、長名稱與取締項目可讀。
+截圖不驗證手勢：須在 iOS 操作核對頁面切換不停止巡航／導航／記錄、更多選單外點只會收起、VoiceOver 不自動收選單，以及預覽暫停倒數與切換車種。
 
 ### 下載截圖與驗收資料
 
@@ -232,6 +276,8 @@ producer 或檢查器任一非零都讓 workflow 失敗，完整結論另存 `ch
 
 1107 五案是台64 西／東、自強南向、辛亥南／北；不把其他僅在名稱寫「經自強」但當天實際繞路的案例硬算必經。
 隧道案無折返設定，`entered→aborted` 不能通過。舊 log 不改寫；既有東澳中止可能在真回放再次被揭露。
+東澳案的起點要落在往南車道（原本離往北車道較近，Apple 會先往北到蘇港路迴轉）；隧道封閉時 Apple 會改走別條路，
+報「缺少必要的隧道推算」，先看路線有沒有經過隧道、查封閉公告，開放後再重跑，不放寬檢查。
 
 1108 仍以完整 `route_geometry`／分段折線獨立投影：缺段、假稱 `matched=false`、經過卻漏提醒／語音／navHint 均拒絕。
 六個提示點可由不同案例覆蓋，但不能全跳過；必要短段保留起點餘量與前後 300 m 語音／畫面核對。
@@ -254,7 +300,7 @@ H5（使用者 2026-11-16 決定）讓闖紅燈也走兩段；RouteProbe 的相�
 
 | 命令或條件 | 現在的行為／與原本的差異 |
 |---|---|
-| `timeout-minutes`／env | 一般 job 45、主步驟 35 分鐘；iOS15 為 60／50，留收證據時間。task／label／SHA／manifest／情境／mode／cases／runs／acceptance 明確傳入 |
+| `timeout-minutes`／env | `_macos.yml` 各工作共用 job 90、主步驟 75 分鐘，留收證據時間；同一組截圖依機器快慢可差 20 分鐘，`all` 約 50 分鐘。task／label／SHA／manifest／情境／mode／cases／runs／acceptance 明確傳入 |
 | checkout `ref: github.sha` | 每台 runner 固定同個 commit；不再各自讀可能移動的 branch |
 | `setup-python` | 明確 Python 3.12，不依 runner 預設版本 |
 | download `ci-data` 的 `if` | iOS／IPA／replay 才取同輪包；stress、plan、compare 不抓資料 |

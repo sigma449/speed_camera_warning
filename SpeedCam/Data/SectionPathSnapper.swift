@@ -24,7 +24,7 @@ final class SectionPathSnapper {
     var onSnapped: ((String, [GeoPoint]) -> Void)?
 
     private var cache: [String: Entry] = [:]
-    private var pending: [String: SpeedSection] = [:]
+    private var queue = SectionSnapQueue()
     /// 暫時失敗（沒網路、伺服器錯誤、持續限流）的區間，到這個時間前不重排；只放記憶體，不寫檔。
     private var transientRetryAt: [String: Date] = [:]
     private var center: GeoPoint?
@@ -57,8 +57,8 @@ final class SectionPathSnapper {
     /// 把還沒貼齊的方向排進佇列。near 是地圖中心或目前位置，越近越先處理。
     func enqueue(_ sections: [SpeedSection], near: GeoPoint?) {
         if let near { center = near }
-        for s in sections where pending[s.id] == nil && needsSnapping(s) {
-            pending[s.id] = s
+        for s in sections where !queue.contains(s.id) && needsSnapping(s) {
+            queue.add(s)
         }
         startWorkerIfNeeded()
     }
@@ -72,9 +72,9 @@ final class SectionPathSnapper {
     }
 
     private func startWorkerIfNeeded() {
-        guard worker == nil, !pending.isEmpty else { return }
+        guard worker == nil, !queue.isEmpty else { return }
         worker = Task { [weak self] in
-            while let self, let next = self.popNearest() {
+            while let self, let next = self.queue.next(near: self.center) {
                 do {
                     let path = try await self.snap(next)
                     self.transientRetryAt[next.id] = nil
@@ -87,23 +87,11 @@ final class SectionPathSnapper {
                     self.transientRetryAt[next.id] = Date().addingTimeInterval(Self.transientRetryInterval)
                     self.log.notice("\(next.groupID, privacy: .public): 路線規劃暫時失敗，不寫入失敗快取，10 分鐘後再試")
                 }
+                // 結果已經寫進快取或暫停重試，之後地圖再移動也不會重排這段。
+                self.queue.finish(next.id)
             }
             self?.worker = nil
         }
-    }
-
-    private func popNearest() -> SpeedSection? {
-        guard !pending.isEmpty else { return nil }
-        let pick: SpeedSection?
-        if let center {
-            pick = pending.values.min {
-                GeoMath.distance(center, $0.start) < GeoMath.distance(center, $1.start)
-            }
-        } else {
-            pick = pending.values.first
-        }
-        if let pick { pending.removeValue(forKey: pick.id) }
-        return pick
     }
 
     private func store(_ section: SpeedSection, path: [GeoPoint]?) {

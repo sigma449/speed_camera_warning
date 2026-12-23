@@ -560,11 +560,27 @@ python3 build_road_lines.py
 文字校正只看動作點之後最多 600 m，非國道須連續匹配至少 150 m，前 300 m 也須匹配至少 80 m；
 確認接上國道、平行／橫跨、入口太短、未知或同時匹配多名稱都維持 Apple 原文，不全域替換「高速公路」。
 
+## 路線記錄的快速道路・高架路網
+
+`build_expressway_network.py` 從全台 OSM 檔案（Geofabrik 的 `taiwan-latest.osm.pbf`，約 330 MB）切出路網，產生 `SpeedCam/Resources/expressway_network.json`（約 2.9 MB）。
+App 在路線記錄結束後用它判斷哪幾段走在國道、快速道路或高架上（Core 的 `ExpresswayDetector`）。只用標準函式庫解析 PBF（`speedcam_data/osm_pbf.py`），三趟掃描約 4 分鐘；有新路段通車時再手動重跑：
+
+```bash
+python -I -X utf8 build_expressway_network.py --pbf taiwan-latest.osm.pbf
+```
+
+- **快速道路・高架（X）**：`highway=motorway/trunk` 與其 `_link` 匝道，以及名稱含「高架」的一般道路（例：安朔高架橋、永康高架橋）。
+  OSM 標成 trunk 但實際是平面的「環河路」（北100）、「堤頂大道」不算（2026-12-21 使用者核對新店環河路）。國道另標記：motorway 且 `ref` 是國道編號，或 motorway 匝道。
+- **一般道路**：只留 X 周圍約 100～200 m 內的部分，用來找上下匝道的相接點、比較 GPS 離哪邊比較近；紅綠燈也只留這個範圍內的。
+- **相接點**：一般道路和 X 共用的節點，依單行方向分入口／出口／兩者；沿匝道 1.5 km 內碰到高架（`bridge` 或 `layer≥1`）的另外標記，上下這種匝道氣壓會有明顯升降。
+- 線形以 Douglas–Peucker 簡化 2 m（相接點一定保留），座標存 1e-5 度整數差值。2026-12-22 建置：X 11,302 條、道路 55,682 段、相接點 2,789 個、紅綠燈 5,308 個。
+- 判斷方法和 12/5–6 實車試算見本機的 `build\stage-elev\README.md`（未進 repo）；只在台北幾條快速道路核對過，其他地區未驗證。
+
 ## 授權
 
 - 內政部警政署「測速執法設置點」，依[政府資料開放授權條款－第1版](https://data.gov.tw/license)使用，App 設定頁會顯示出處。
 - 國道警方資料集 13940、新北市政府資料集 126156，同依政府資料開放授權條款－第1版，建置產物的 `sources` 會附出處。
-- 道路線形：© OpenStreetMap 貢獻者，依 [ODbL](https://www.openstreetmap.org/copyright) 使用。`road_lines.json` 是衍生資料，同樣適用 ODbL，App 設定頁會顯示出處。
+- 道路線形：© OpenStreetMap 貢獻者，依 [ODbL](https://www.openstreetmap.org/copyright) 使用。`road_lines.json`、`expressway_network.json` 是衍生資料，同樣適用 ODbL，App 設定頁會顯示出處。
 - 人工提示的 OSM 衍生接續資料及測試 fixture 同依 ODbL；使用者提供的車道資訊與 OSM 標籤在各列分開註明，App 設定頁另列導航補充提示出處。
 - 地方官方資料依各資料集政府資料開放授權條款－第 1 版；新北移動表依官網開放宣告。逐檔出處、授權及 SHA-256 見 `snapshots\manifest.json`，版本替代限制見 `snapshots\README.md`。
 - OSM 測速設備快照與融合衍生 `cameras.json` 資料庫依 ODbL 1.0 分享；不改變原政府資料及程式碼授權。Build IPA 先提供 `SpeedCam-data`（完整機讀資料庫、來源、程式）再發布 `SpeedCam-ipa`。另行散布時須維持資料庫下載及 ODbL 告知，不能只有圖片／署名。

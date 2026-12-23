@@ -1,10 +1,15 @@
-name: 搜尋壓力測試
+name: 壓力測試（搜尋／效能）
 
 on:
   workflow_dispatch:
     inputs:
+      test:
+        description: search 反覆搜尋；performance 量 CPU 與記憶體；performance-map 只比地圖的跟隨方式與區間倒數
+        type: choice
+        options: [search, performance, performance-map]
+        default: search
       runs:
-        description: 重複幾次
+        description: 搜尋重複幾次
         type: string
         default: "3"
       print-screenshots:
@@ -15,14 +20,29 @@ permissions:
   contents: read
 
 concurrency:
-  group: stress-${{ github.ref }}-${{ inputs.runs }}
+  group: stress-${{ github.ref }}-${{ inputs.test }}-${{ inputs.runs }}
   cancel-in-progress: true
 
 jobs:
   stress:
+    if: inputs.test == 'search'
     uses: ./.github/workflows/_macos.yml
     with:
       task: stress
       label: search-stress
       runs: ${{ inputs.runs }}
       print-screenshots: ${{ inputs.print-screenshots }}
+  data:
+    if: startsWith(inputs.test, 'performance')
+    uses: ./.github/workflows/_prepare-data.yml
+  performance:
+    needs: [data]
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ios26, ios15]
+    uses: ./.github/workflows/_macos.yml
+    with:
+      task: perf-${{ matrix.system }}${{ inputs.test == 'performance-map' && '-map' || '' }}
+      label: perf-${{ matrix.system }}${{ inputs.test == 'performance-map' && '-map' || '' }}
+      manifest-sha: ${{ needs.data.outputs.manifest-sha }}

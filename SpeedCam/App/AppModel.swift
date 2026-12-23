@@ -28,17 +28,39 @@ final class AppModel: ObservableObject {
     }
 
     @Published private(set) var isCruising = false
+    /// 目前是不是白天：地圖樣式「自動」用來決定深淺。
+    @Published private(set) var isDaylight = true
     @Published private(set) var tripLogEnabled = false
     let tripRecorder = TripRecorder()
     private let barometer = BarometerRecorder()
+    private let resources = ResourceRecorder()
+    /// 目前是不是在測速頁（RootView 告知；只給行車紀錄用，不發布、不重畫）。
+    private var speedPageVisible = false
     private var tripLogStartsOnNextRecord = false
+    let rideRecorder = RideRecorder()
+    /// 使用者按「記錄」的時間；nil 表示沒有在記錄路線。
+    /// 記錄中才讀氣壓計；結束、刪除、寫檔失敗都在這裡一起停。
+    @Published private(set) var rideStart: Date? {
+        didSet {
+            guard (oldValue == nil) != (rideStart == nil) else { return }
+            if rideStart == nil { barometer.stopRide() } else { barometer.startRide() }
+        }
+    }
+    /// 剛結束的一趟，主畫面跳出摘要。
+    @Published var finishedRide: RideEntry?
     @Published private(set) var lastFix: VehicleFix?
     @Published private(set) var cameraTarget: CameraTarget?
     @Published private(set) var sectionStatus: SectionStatus?
     /// 正在接近、還沒進入的區間。
     @Published private(set) var sectionApproach: SectionApproach?
-    @Published private(set) var routeProgress: RouteProgress?
+    @Published private(set) var routeProgress: RouteProgress? {
+        didSet { updateTraveledRoute() }
+    }
     @Published private(set) var route: MKRoute?
+    /// 導航中已經走過的路線，地圖畫成灰色蓋在藍線上（2026-12-07 使用者要求）。
+    @Published private(set) var traveledRoute: MKPolyline?
+    private var traveledDistance = 0.0
+    private weak var traveledRouteSource: MKRoute?
     @Published private(set) var destinationName: String?
     @Published private(set) var destinationCoordinate: CLLocationCoordinate2D?
     @Published private(set) var isCalculatingRoute = false
@@ -138,6 +160,8 @@ final class AppModel: ObservableObject {
     private var sectionTracker: SectionSpeedTracker
     private var demoTask: Task<Void, Never>?
     private var didAppear = false
+    /// 背景被系統叫起時延後的自動巡航，畫面進到前景才開始（見 onAppear）。
+    private var autoStartPending = false
     /// 巡航中每秒執行：沒有定位時讓區間倒數繼續跑，Live Activity 沒開始成功時再試一次。
     private var tickTask: Task<Void, Never>?
     private var lastActivityAttempt = Date.distantPast
@@ -320,15 +344,26 @@ final class AppModel: ObservableObject {
     func onAppear() {
         guard !didAppear else { return }
         didAppear = true
+        updateDaylight()
         guard !showGallery else { return }
         if demoMode {
             startDemo()
         } else if mapAppearance.comparison == nil {
             refineSectionLengths()
             requestRoadSnapping(near: searchCenter.map { GeoPoint(lat: $0.latitude, lon: $0.longitude) })
-            // 打開 App 就開始測速偵測（可在設定關閉）。
+            // 打開 App 就開始測速偵測（可在設定關閉），但只算使用者真的打開畫面。
+            // 從多工畫面滑掉 App 後，背景定位會讓系統立刻在背景把 App 叫起來；這時若又開始巡航，
+            // 定位就一直關不掉（2026-12-07 實測：滑掉後多出一趟 17 分鐘的行車紀錄）。
+            // 背景啟動先記著、等畫面進到前景才開始；沒有重新建立背景定位，系統幾秒內就會收掉。
+            // 代價：iOS 自己在背景結束 App（例如記憶體不足）後也不會自動接回，要再打開 App。
             if AppPreferences.autoStartCruise && !showGallery {
-                startCruise()
+                if UIApplication.shared.applicationState == .background {
+                    autoStartPending = true
+                    Logger(subsystem: "tw.speedcammap.app", category: "launch")
+                        .notice("背景啟動：不自動巡航，等打開畫面再開始")
+                } else {
+                    startCruise()
+                }
             }
         }
         if !isCruising || !settings.liveActivityEnabled || demoMode {
@@ -341,7 +376,12 @@ final class AppModel: ObservableObject {
     }
 
     func sceneBecameActive() {
+        updateDaylight()
         guard !showGallery else { return }
+        if autoStartPending {
+            autoStartPending = false
+            if AppPreferences.autoStartCruise { startCruise() }
+        }
         if savedPlacesPersist && !savedPlacesEdited {
             let stored = SavedPlaceStore.load()
             savedPlaces = stored.0
@@ -349,6 +389,12 @@ final class AppModel: ObservableObject {
         }
         if isCruising && !demoMode { location.restartIfNeeded() }
         restartLiveActivityIfNeeded()
+    }
+
+    /// 還沒有定位時用臺灣中部；本島各地日出日落只差幾分鐘。
+    func updateDaylight() {
+        let day = Daylight.isDay(at: Date(), point: lastFix?.point ?? GeoPoint(lat: 23.97, lon: 120.97))
+        if day != isDaylight { isDaylight = day }
     }
 
     /// Live Activity 最長 8 小時，而且只能在前景開始；剛開 App 時太早要求也可能被系統拒絕。
@@ -417,15 +463,24 @@ final class AppModel: ObservableObject {
         if enabled { barometer.requestPermissionIfNeeded() } else { stopTripLog() }
     }
 
-    /// 行車紀錄與氣壓計一起開關；氣壓只寫進紀錄，不影響提醒。
+    /// 行車紀錄、氣壓計與 App 資源用量一起開關；都只寫進紀錄，不影響提醒。
     private func startTripLog() {
         tripRecorder.start(dataGeneratedAt: database.generatedAt)
         barometer.start(recorder: tripRecorder)
+        resources.start()
     }
 
     private func stopTripLog() {
+        resources.stop()
         barometer.stop()
         tripRecorder.stop()
+    }
+
+    /// RootView 切換測速頁／地圖時呼叫；行車紀錄開著時記下切換時間。
+    func setSpeedPageVisible(_ visible: Bool) {
+        guard visible != speedPageVisible else { return }
+        speedPageVisible = visible
+        if tripLogEnabled { tripRecorder.record(note: "page \(visible ? "speed" : "map")") }
     }
 
     private func recordTrip(fix: VehicleFix?, time: Date, section: SectionResult?, camera: CameraAlertResult?) {
@@ -435,6 +490,68 @@ final class AppModel: ObservableObject {
             startTripLog()
         }
         tripRecorder.record(fix: fix, time: time, sections: section?.events ?? [], cameras: camera?.events ?? [])
+        resources.recordIfDue(to: tripRecorder, time: time,
+                              context: .init(speedPageVisible: speedPageVisible, navigating: route != nil))
+    }
+
+    // MARK: 路線記錄（使用者按「記錄」）
+
+    /// 定位由巡航提供，沒有在巡航就一起開始。
+    func startRide() {
+        guard !showGallery, !demoMode, rideStart == nil else { return }
+        if !isCruising { startCruise() }
+        guard isCruising else { return }   // 沒有定位權限：startCruise 已跳出說明
+        let now = Date()
+        do {
+            try rideRecorder.start(at: now)
+            rideStart = now
+        } catch {
+            rideFailed("無法開始記錄路線", error)
+        }
+    }
+
+    func finishRide() {
+        guard let entry = saveRide() else { return }
+        finishedRide = entry
+    }
+
+    func discardRide() {
+        guard rideStart != nil else { return }
+        rideStart = nil
+        do { try rideRecorder.discard() }
+        catch { rideFailed("刪除這次路線記錄失敗", error) }
+    }
+
+    private func saveRide() -> RideEntry? {
+        guard rideStart != nil else { return nil }
+        rideStart = nil
+        do {
+            switch try rideRecorder.finish(at: Date()) {
+            case .saved(let entry): return entry
+            case .empty: statusMessage = "這次沒有收到定位，路線記錄沒有存檔。"
+            case nil: break
+            }
+        } catch {
+            rideFailed("路線記錄存檔失敗", error)
+        }
+        return nil
+    }
+
+    private func recordRide(_ fix: VehicleFix) {
+        // 按「記錄」之前的快取定位不算這一趟
+        guard let rideStart, fix.timestamp >= rideStart, var point = RidePoint(fix: fix) else { return }
+        point.altitude = barometer.rideAltitude(at: fix.timestamp)
+        rideRecorder.add(point) { [weak self] error in
+            guard let self, self.rideStart != nil else { return }
+            self.rideStart = nil
+            self.rideFailed("路線記錄已停止，先前的路線保留", error)
+        }
+    }
+
+    private func rideFailed(_ message: String, _ error: Error) {
+        statusMessage = "\(message)：\(error.localizedDescription)"
+        Logger(subsystem: "tw.speedcammap.app", category: "rides")
+            .error("\(message, privacy: .public)：\(error.localizedDescription, privacy: .private)")
     }
 
     func startCruise() {
@@ -470,6 +587,8 @@ final class AppModel: ObservableObject {
     }
 
     func stopCruise() {
+        // 路線記錄靠巡航的定位，停止巡航就一起存檔。
+        if saveRide() != nil { statusMessage = "路線記錄已存檔，可到設定的「路線記錄」查看。" }
         dismissMapPlace()
         cancelPreview()
         endNavigation(silently: true)
@@ -494,10 +613,6 @@ final class AppModel: ObservableObject {
         // 停止巡航後不再更新定位：清掉才不會一直顯示停止前的車速
         lastFix = nil
         lastReliableFix = nil
-    }
-
-    func toggleCruise() {
-        isCruising ? stopCruise() : startCruise()
     }
 
     // MARK: 導航
@@ -912,10 +1027,39 @@ final class AppModel: ObservableObject {
         statusMessage = navigation.routeHintWarning
     }
 
+    /// 使用者從多工畫面滑掉 App 時，iOS 可能先通知（Apple 不保證每次都有）。
+    /// 趁這時關掉定位和背景定位：結束前已關掉，系統就不會再把 App 叫回來；行車紀錄寫完，卡片盡量收掉。
+    func prepareForTermination() {
+        guard !showGallery, !demoMode, isCruising else { return }
+        Logger(subsystem: "tw.speedcammap.app", category: "launch").notice("App 即將結束：停止巡航")
+        if tripLogEnabled { tripRecorder.record(note: "app terminating") }
+        activity.endBeforeTermination()
+        stopCruise()
+    }
+
     /// 改語言後重新開啟 App 之前：結束巡航（Live Activity 也一起結束）。
     func prepareForRelaunch() {
         cancelPreview()
         stopCruise()
+    }
+
+    /// 依導航進度更新灰色的已走路段。每前進 10 m 才換一次折線，避免每秒重畫整條。
+    /// 偏離路線時保留上一次的灰線；換了新路線（重新規劃）就從新路線起點重算。
+    private func updateTraveledRoute() {
+        guard let progress = routeProgress, let route, navigation.isActive else {
+            if traveledRoute != nil { traveledRoute = nil }
+            traveledRouteSource = nil
+            traveledDistance = 0
+            return
+        }
+        guard !progress.isOffRoute, let distance = navigation.traveledDistance(for: progress),
+              distance.isFinite else { return }
+        guard traveledRouteSource !== route || abs(distance - traveledDistance) >= 10 else { return }
+        traveledRouteSource = route
+        traveledDistance = distance
+        let points = navigation.traveledPath(upTo: distance)
+        traveledRoute = points.count > 1
+            ? MKPolyline(coordinates: points.map(\.coordinate), count: points.count) : nil
     }
 
     func endNavigation(silently: Bool = false) {
@@ -994,6 +1138,7 @@ final class AppModel: ObservableObject {
         alertEngine.suppressedCameraIDs = navigation.suppressedCameraIDs(for: routeProgress)
         let cam = fix.isReliable ? alertEngine.process(fix) : nil
         recordTrip(fix: fix, time: fix.timestamp, section: sec, camera: cam)
+        recordRide(fix)
         let modeMatches = navigationVehicleMode == settings.vehicleMode
         // 導航也一樣：誤差幾百公尺的定位會投影到後面的路段，提早念轉彎或誤判偏離；保留上一次的進度。
         let nav = modeMatches && fix.isReliable ? navigation.process(fix) : nil

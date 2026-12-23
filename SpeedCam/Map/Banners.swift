@@ -2,7 +2,7 @@ import SpeedCamCore
 import SwiftUI
 import UIKit
 
-// 主畫面上方的資訊橫幅與下方的操作列。字體刻意放大，方便開車時快速瞄一眼。
+// 主畫面上方的資訊橫幅。字體刻意放大，方便開車時快速瞄一眼。
 
 /// 橫幅配色。底色全部不透明，地圖的路名才不會透出來干擾閱讀；
 /// 有顏色的底色都選得夠深，白字的對比至少 4.5:1（系統的亮紅、亮綠、亮橘配白字只有約 2～3:1）。
@@ -590,92 +590,6 @@ struct CameraDetailCard: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(.primary)
-    }
-}
-
-struct BottomBar: View {
-    @EnvironmentObject private var model: AppModel
-    @Binding var showSearch: Bool
-    @Binding var showSettings: Bool
-
-    var body: some View {
-        HStack(spacing: 8) {
-            speedChip
-                .layoutPriority(1)
-            Spacer(minLength: 0)
-            if model.route != nil {
-                circleButton("xmark", tint: .red) { model.endNavigation() }
-                    .accessibilityLabel("結束導航")
-            } else {
-                circleButton("magnifyingglass", tint: .blue) { showSearch = true }
-                    .accessibilityLabel("搜尋目的地")
-            }
-            vehicleMenu
-            circleButton(model.isCruising ? "stop.fill" : "play.fill",
-                         tint: model.isCruising ? .gray : .green) { model.toggleCruise() }
-                .accessibilityLabel(model.isCruising ? "停止巡航" : "開始巡航")
-            circleButton("gearshape.fill", tint: .gray) { showSettings = true }
-                .accessibilityLabel("設定")
-        }
-    }
-
-    private var speedChip: some View {
-        HStack(spacing: 8) {
-            VStack(spacing: -2) {
-                Text("\(model.currentSpeedKmh)")
-                    .font(.system(size: 34, weight: .heavy, design: .rounded))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize()
-                Text("km/h").font(.caption2.weight(.semibold))
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            if let limit = model.displayedSpeedLimit {
-                SpeedLimitSign(limit: limit, size: 40)
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(model.isOverspeed ? BannerStyle.overspeed : Color.black.opacity(0.8), in: Capsule())
-        .foregroundStyle(.white)
-    }
-
-    /// 車種有三種，切換前要看得到選項，所以用選單。機車兩種圖示一樣，所以加上小字。
-    private var vehicleMenu: some View {
-        Menu {
-            Picker("車種", selection: Binding(get: { model.vehicleMode }, set: { model.vehicleMode = $0 })) {
-                ForEach(VehicleMode.allCases, id: \.self) { mode in
-                    Text(mode.routeTitle).tag(mode)
-                }
-            }
-        } label: {
-            VStack(spacing: 0) {
-                Image(systemName: model.vehicleMode == .car ? "car.fill" : Symbols.motorcycle)
-                    .font(.system(size: model.vehicleMode == .car ? 20 : 17, weight: .bold))
-                if model.vehicleMode.isMotorcycle {
-                    Text(model.vehicleMode.shortName)
-                        .font(.system(size: 11, weight: .bold))
-                        .lineLimit(1)
-                }
-            }
-            .frame(width: 48, height: 48)
-            .background(Color.indigo.opacity(0.9), in: Circle())
-            .foregroundStyle(.white)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("選擇車種：目前\(model.vehicleMode.displayName)")
-    }
-
-    private func circleButton(_ symbol: String, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 20, weight: .bold))
-                .frame(width: 48, height: 48)
-                .background(tint.opacity(0.9), in: Circle())
-                .foregroundStyle(.white)
-        }
-        .buttonStyle(.plain)
     }
 }
 

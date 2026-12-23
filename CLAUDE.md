@@ -19,6 +19,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - **兩段提醒**：每段一次；一般預告 300 m／近距 100 m，照相點速限 ≥80 時為 600 m／200 m。依法規設置距離，不用使用者認為太遠的 1,000 m。
 - **近距語音**：已預告且同目標當下超速念「100公尺，超速」，未超速只念「100公尺」；高速用實際設定的「200公尺」，太近念實距。讀目前狀態，不依賴同秒開始事件；合句不另播超速。首次已在近距內仍保留完整句與既有超速語音，此分支待使用者決定。
 - **超速警示**：接近照相點預設每5秒嗶一次；滑桿0.5～10秒、每0.5一格，標題即時「每 N 秒」。App間隔≥1.5秒以0.18秒逐聲對準音訊時鐘，只在嗶時duck；<1.5秒用單一WAV循環持續duck，不另播相機Core嗶聲。降速／通過／隱藏修改／停巡航立即停，可靠定位失聯2.5秒停、不用隧道舊車速嗶；近距／超速語音優先、不補嗶。舊存值缺修訂欄位且為3→5，其餘夾0.5～10、非有限值回5；一般容許值預設0。區間15／30秒、失聯10秒超速顯示及Live Activity不變；背景音訊／CarPlay與逐聲duck實際聽感仍待實機。
+- **語音音量（2026-12-07）**：使用者媒體音量0、靜音模式時啟動語音仍很大聲。類別維持 `.playback`（靜音模式照常提醒）；mode 只有輸出含 `carAudio` 才用 `.voicePrompt`，其餘 `.default` 跟媒體音量（voicePrompt獨立音量為推測、待實機）。
 - **多來源與新提醒類型（第二階段 D，第 13 項已核准）**：接受官方與 OSM，不碰商業私庫；使用者回報先不做。
   - `mobile`＝「常見移動測速」，橫幅補「公告熱點・非即時執法」；`noise`＝「聲音照相」；`tech`＝「路口科技執法」，保留取締項目與適用條件。
   - 熱點、聲音與其他非測速只預告一次，沒有近距／超速嗶聲。科技明列「超速／測速」走兩段；僅可靠一般速限可嗶，未知／條件速限只提醒；原測速距離、預設5秒嗶聲及區間規格不變。
@@ -78,23 +79,41 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - **偏離路線**：離線 50 m 持續 5 秒，或方向差 ≥50° 且離線 30 m 持續 3 秒；未回線每 15 秒重規劃，規劃中不顯舊下一步。
 - **Live Activity 開始和更新**：前景開始失敗每 5 秒重試；重開接手既有，不結束重開。更新不排隊、只留最新，距離／車速最多每 2 秒；接 CarPlay（carAudio）主動更新；設定列狀態／失敗原因。
 - **滑掉 App（第二階段 B）**：保留背景巡航，初次 request／每次更新設 120 秒 `staleDate`。Widget 各版（含 `.small`／動態島）過期顯「已停止更新」、隱藏舊車速／距離／倒數／超速底色，非移除。重開接 active／stale；本次不巡航或關 Live Activity 則結束殘留。停止巡航同時取消預覽／每秒工作、重設核心；移除卡片回 App 停巡航或鎖屏滑掉，不能依靠強制結束收尾。
+  **多工畫面滑掉＝停巡航（2026-12-07 使用者實測後同意）**：iOS17+ 的 `CLBackgroundActivitySession` 未 invalidate 就被結束，系統會立刻背景叫起 App；原本 `onAppear` 又自動巡航、定位關不掉（滑掉後多一趟17分鐘紀錄）。現在背景啟動（`applicationState == .background`）不巡航、記 `autoStartPending` 等前景再開，並照原規則結束殘留卡片；`applicationWillTerminate`（`AppDelegate`，Apple不保證每次呼叫）盡力停巡航、invalidate、寫完紀錄、最多等1秒收卡。代價：iOS自己結束（記憶體）也不自動接回；15走舊API不被叫起。
 - **Live Activity 提醒**：`ActivityAlertPolicy` 對預告／近距／超速／進區間／歸零以 `alertConfiguration` 更新，每次定位最多一則；每分鐘倒數／持續嗶聲只聲音。非 CarPlay Dashboard 時 Apple 說會底部通知；系統預設音、無靜音選項，可用預設開啟的 `liveActivityAlertsEnabled` 關提醒。
-- **開啟 App 就自動開始巡航**：`AppPreferences.autoStartCruise` 預設開啟、設定可關。
+- **開啟 App 就自動開始巡航**：`AppPreferences.autoStartCruise` 預設開啟、設定可關；只算前景打開，背景被叫起不算（見上條）。
 - **定位恢復（H2）**：定位工作退出清對應世代並記原因；巡航且有權限時每秒／回前景檢查，至少隔 5 秒重啟；舊工作不能清新工作，舊版暫時性 `locationUnknown` 保留工作。
 - **搜尋目的地**：`MKLocalSearchCompleter` 邊打邊出候選、快速搜尋（加油站／停車場等）、最近目的地最多 15 筆。搜尋／選候選共用可取消工作，以世代／查詢／畫面存活驗回填；關閉／選定立即失效化，晚到不得改目的地。
 - **常用地點（2026-11-27 使用者要求）**：Core `SavedPlaces`：住家、公司各一（再設即取代），常用最多 20、同名 50 m 內更新不重複，改名 trim／空白回原名／30 字；App `SavedPlaceStore` 存 UserDefaults `savedPlaces.v1`，解碼失敗原值備份 `.unreadable` 一次，未編輯時回前景重讀，只存本機、不上傳／匯出。
   搜尋頁沒輸入時最上「常用」：住家／公司大按鈕＋常用列，已設點了預覽（名稱「住家」「公司」），未設進頁內指定模式（選結果／候選／最近即存、不導航）；最近目的地與已存同名 100 m 內不重列，右滑「加入常用」、長按可設住家／公司。選點卡標題列星號（實心＝50 m 內已存）開選單設住家／公司／常用或移除；設定→常用地點可指定（`SearchView(assigning:)` 存後關閉）、改名、刪除、排序。
 - **行車紀錄（2026-12-01 使用者同意）**：設定「行車紀錄」預設關；開啟後每趟巡航寫 Application Support `TripLogs/trip-*.csv`（Core `TripLog` 九欄：fix／section／camera／note，事件精簡不含 path），檔案保護 completeUntilFirstUserAuthentication、不備份，最多 10 趟／100 MB；只在使用者按分享時離開手機，恢復預設值不動。
   **氣壓第0步（2026-12-02）**：同檔加 `baro`（CMAltimeter 相對高度／kPa）、iOS15+ `alt`（絕對高度／acc／prec），`BarometerRecorder` 隨紀錄開關／巡航起停；開關時先問「動作與健身」（`NSMotionUsageDescription`），拒絕／無氣壓計只記 note。**僅收資料、不影響任何提醒**；高架判斷待實車匝道資料分析後再談。
+  **App 資源用量（2026-12-18 使用者要求）**：同檔每 10 秒一列 `perf`（Core `ResourceSample`／`CPUUsageMeter`，App `ResourceRecorder` 跟著寫定位列，不另開計時器）：App CPU（一核100%）、phys_footprint、可用記憶體、發熱、低耗電、電量／充電、亮度、地圖／測速頁／背景、導航、跟隨方式；切頁另記 `page` note。只記錄，給實機判斷耗電。
+  iOS 27 的 `CMAbsoluteAltitudeData.timestamp` 實測是2001起算（舊版寫成2052年），比開機秒數大一天以上改用 reference date；舊檔分析用前一列時間。
+  **12/5–6 重機雙機實測（iPhone 7＋12 Pro 共 5 檔，一支手機架、一支口袋；哪支在哪裡是推測、未向使用者確認，分析在 `build\stage-baro`、未進 repo）**：建國高架、水源快速、市民高架等上下匝道看得到（約 ±6～17 m／200～700 m），兩機同段差中位數約 1 m；但**迎風造成假高度**：73 次停車有 69 次停下後高度掉（同趟兩機不獨立；2026-12-10 更正，原寫 84／88 是算錯），擬合約 −13～−17 m ×（車速/100）²，80 km/h 以上約 10～17 m、和匝道同量級；40～60 km/h 12/5 約 4～5 m、12/6 幾乎為 0，兩天不一致。高架判斷須先做車速補償＋路形比對，單一常數補償反讓兩機差變大，未定案。
+- **路線記錄（2026-12-10 使用者要求）**：和「行車紀錄」（回報問題用）分開。由「更多」→「記錄路線」或測速頁「記錄」開始（2026-12-15 起不再常駐主畫面）：沒巡航就一起開始巡航，記錄中左下才出現經過時間膠囊、底色仍黑（紅底留給超速），按了先確認「結束並儲存／刪除／繼續」；結束跳摘要，設定→路線記錄看清單、左滑刪除。停止巡航（含滑掉 App）自動存檔，不跳摘要。
+  Core `RideLog`：可靠定位每秒一點寫 Application Support `Rides/ride-*.csv`（每點直接寫、排除備份），結束另存同名 JSON 摘要；中途被結束只剩 CSV 時，看清單補算。不上傳、不自動刪、恢復預設值不動。寫檔失敗停止記錄並顯示訊息，不影響提醒。
+  **快速道路・高架（2026-12-22 使用者看設計圖選定）**：摘要在 G 值前列出每段（編號、OSM 路名、時間、「X上 → Y下」、公里）與合計，點一段地圖放大、「看全程」回來；第一次打開才在背景算（「正在判斷」），結果存進摘要 JSON（`ExpresswayAnalysis.version` 變了重算）。Core `ExpresswayDetector` 是 12/21 離線試算的兩狀態 Viterbi 移植（GPS＋行向＋OSM 路口，有氣壓再加高度），全台路網 `Resources/expressway_network.json`（`data-pipeline\build_expressway_network.py` 由 OSM PBF 產生，ODbL），對照測試用沿路網合成的軌跡、不放使用者路線。CSV 第7欄存氣壓相對高度（`BarometerRecorder` 記錄中才開、和行車紀錄共用同一串流；拒絕權限照常記錄、只用 GPS）。
+  設定「路線顏色」（`RideRouteColors`，`AppPreferences.rideRouteColorsKey`）：預設依道路種類分色（方案 D：一般藍、國道 #2F3B52、快速道路・高架 #3FB5A3，白邊；避開提醒用的紅黃橘綠、色弱模擬可分）、或整條藍色；兩種都有編號圓牌，恢復預設值不動。只驗過台北幾條路與合成軌跡，平行平面道路可能誤判。
+  最高車速須相鄰點（≤2.6秒、差≤15 km/h）佐證；行進時間與距離同一門檻（任一點≥1 m/s），停等與停著失聯的漂移不算。**G 值由 GPS 車速變化／車速×轉向速度推算、約3秒平均、標「估計」**，不用加速度計（機車震動、口袋方向不定）；相鄰點變化＞1.2 G 視為 GPS 跳動不採用；12/5–6 兩機同趟最大值（加速／煞車／過彎）0.43／0.31／0.70 對 0.38／0.31／0.63、0.51／0.36／0.77 對 0.48／0.34／0.77。瞬間急煞會偏低，未用真正的 G 感測器核對。
+- **測速頁（2026-12-15 使用者看設計圖選定）**：不畫地圖的整頁，巡航中點地圖左下車速膠囊進、頁內「地圖」回；不存檔，打開 App 一律先進地圖，只做直式。切換只換畫面，巡航／導航／語音／記錄不動；地圖在測速頁不掛載，回來直接回到目前位置。
+  **目前車速固定在螢幕正中央，任何狀態都不能移動**；「超速！」在正上方、速限牌在正下方的固定位置；上半部不加外框：圖示＋類型・高架／平面＋地址（或取締項目）、距離或區間倒數、剩餘距離條；區間的均速／剩餘在副標、建議時速用綠／橘字不用色塊；超速整頁紅。導航中不顯示下一個轉彎，只聽語音。
+  內容由 Core `SpeedPageContent` 決定（區間＞已預告照相＞區間預告）；已偵測但未到提醒距離只寫「前方有照相點」、不給距離，避免誤寫「前方沒有照相點」。
+  **背景動畫（2026-12-16 使用者看比較圖後要求三種都做、預設路面標線、流動速度跟著時速）**：設定「測速頁動畫」（`SpeedMotionStyle`，`AppPreferences.speedMotionStyleKey`）`road` 路面標線／`sides` 兩側白點／`stars` 星空／`off` 關閉，即時生效、恢復預設值不動；`-speedMotion` 只暫時覆寫。位置、平滑車速與淡出由 Core `SpeedPageMotion` 算（上限140 km/h），App 用 `TimelineView`＋`Canvas` 畫，iOS 17 以上60格、15／16為30格。
+  **接近照相點、區間測速照常播放，只有超速（整頁紅）時收起（2026-12-17 使用者看示範後決定）**；沒巡航也不播，兩者0.6秒淡出後移除，再出現時接著原本流速。**停車（<4 km/h）停在原地、不淡出（2026-12-17 使用者）**，停住5秒後暫停重畫。「減少動態效果」、低耗電模式、手機過熱（`thermalState` serious以上）不播。不蓋車速與速限牌；實際耗電未量。
+- **下排按鈕收合（2026-12-15 使用者：按鈕太多）**：地圖下排只留車速膠囊、搜尋（導航中換「結束導航」）、「更多」；「更多」往上滑出記錄路線／車種／設定，選了、點外面或 5 秒沒操作就收（VoiceOver 不自動收），開著時藏右側相機加號／回中心，導航預覽中打開會暫停倒數。
+  **主畫面沒有停止巡航鍵**：靠滑掉 App（實機效果待使用者確認）或設定→巡航→「停止巡航」；沒在巡航時左下才換成綠色「開始巡航」。`AppModel` 必須留在 App 層的 `@StateObject`，放進視窗裡的 view 會在 iOS 回收背景視窗時一起消失、巡航中斷。
 - **地圖選點（第二階段 B）**：17+ `MapFeature`、16 MKMapView的 `selectableMapFeatures`，全版長按任意點、15僅長按。先卡片名稱／地址／原座標，主動作「開始導航」外觀不變、另有中性次要「新增照相點」；按開始導航才進3秒地點／10秒路線預覽，不直導航。導航／預覽禁選點，相機仍詳情、預覽藏相機；開卡停跟隨／自動回中心、藏底部／回中心，只一主動作。反查失敗提示＋log、仍用原座標；取消／改選使舊結果失效。POI／長按／相機分流／清晰度須iOS操作看圖。
 - **區間在地圖上順著路形畫**：里程牌產 `path`（[[緯度, 經度], ...]），Douglas–Peucker 簡化 6 m；`SpeedSection.displayPath` 畫、無 path 用直線，同段雙向只畫一次。`SectionPathSnapper` 以 Apple 貼路：先起終點一次規劃，長度 0.85～1.2 倍／偏路形 ≤200 m 才採，否則每 1.2 km 分段。
   Application Support的 `snappedSectionPaths.v2.json` 按方向別 `section.id`＋有序精確端點簽章驗，端點變重算、不讀v1／跨 `groupID`。每向一次、間隔1.5秒、近中心優先；同步核心不重設倒數。Apple 明確找不到路才記失敗7天；沒網路／伺服器／持續限流不寫快取，10分鐘後重排。背景估長按ID就地套用、保留active／原起時／預告／超速節流／重入及完成冷卻，不覆新路形，長度未變也不重設。
 - **回到目前位置按鈕**：右下 `MapFollowController` 依 `MapFollowCamera.distance` 車速縮放，預設行向朝上；跟隨再按依序行向→北方→3D、記住選擇。巡航 App 自算 MapCamera，無定位用 `.userLocation` 系統跟隨。
-- **地圖對照（第二階段 B／E，僅內部用途）**：`MapAppearance` 的 `current` 純藍／`whiteCasing` 白框／`darkCasing` 黑框及 `current`／`muted` 底圖僅啟動參數、不持久化；藍線 7 pt、預覽 8 pt／0.85、外描 3 pt，新舊橘區間線皆在導航線下。muted 限 MKMapView iOS 16+，15 原底圖；3D 選擇／55°／高度不改。使用者 2026-11-13 不採新樣式，預設保持原樣。
+- **地圖對照（第二階段 B／E，僅內部用途）**：`MapAppearance` 的 `current` 純藍／`whiteCasing` 白框／`darkCasing` 黑框及 `current`／`muted` 底圖僅啟動參數、不持久化；藍線 7 pt、預覽 8 pt／0.85、外描 3 pt，新舊橘區間線皆在導航線下。muted 限 MKMapView iOS 16+，15 原底圖；3D 選擇／55°／高度不改。使用者 2026-11-13 不採新路線描邊，維持純藍線。
+- **地圖樣式（2026-12-07 使用者要求接近 Google 導航、凸顯道路）**：設定「地圖樣式」（`MapBaseStyle`，`AppPreferences.mapBaseStyleKey`）即時生效、恢復預設值不動。**2026-12-10 使用者：三種都不清楚、要淺色**，原因是 `SpeedCamApp` 的 `.preferredColorScheme(.dark)` 讓地圖一律深色；現在地圖自己決定深淺（App 其他畫面仍深色）：預設 `auto` 依 Core `Daylight` 太陽高度白天淺色／日落後深色，`roads`＝一律淺色、`dark`＝一律深色、`apple`＝全部地標且深淺同自動。淺色時狀態列（白字）下墊黑色漸層、照相點方向三角形加深色邊；17+ 目前位置用藍點（原為強調色黃色，淺色底看不清楚），指南針自己畫在狀態列下方（內建的會疊到電池；`MapCompass(scope:)` 移出 `mapControls` 後 iOS 26 截圖完全不見，`2faf9c5` 就是這樣），只在非北方朝上時出現。前三種：17+ `elevation: .flat`、16 `elevationStyle = .flat`＋`showsBuildings=false`、15 `showsBuildings=false`，地標只留加油站／停車場／充電站；**CI 看圖：iOS 26 新舊地圖的建物（2D 輪廓、3D 立體）仍在**，15 的截圖沒看到建物（只一張、無對照）。MapKit 不能改道路顏色。`-mapStyle` 只暫時覆寫；CI 截圖一律附 `-mapStyle roads`，避免自動模式隨時間變深淺。
+  **導航走過的路段灰色**：`RouteTrail` 依 `總長－剩餘距離` 切同一條折線，App 每前進 10 m 換一次灰線（`systemGray`、與藍線同寬、疊在藍線上）；偏離路線保留舊灰線、新路線重算，預覽不畫。
 - **自動回到中心**：`AutoRecenterPolicy`：滑走後精度 ≤30 m、車速 ≥15 km/h 持續 5 秒，且 10 秒沒碰地圖才回中心。地下無 GPS 通常不觸發，地面／高架捷運、台鐵、高鐵無法分辨（iOS 也算汽車）；TDX 軌道線形留待之後。
 - **高架／平面標示**：地址 `level`：「高架」→elevated，「高架下／平面」→surface，高架相機 350 m 內未標者→surface；語音「高架測速照相／平面測速照相」、橫幅／詳情標籤。CMAltimeter 高度變化排除另一層留待之後。
 - **導航走在高架上略過平面非測速（2026-11-22，使用者建國高架實測）**：Core `GradeSeparatedRoute` 要 Apple 指示「上…高架／快速道路／高速公路／國道」（排除「朝上」、跨子句），或前段已在上面且這次不是下／出口／匝道／轉彎，**且**該步路形疊在 `road_lines.json` 國道＋名稱含高架／快速道路的主線（不含快速公路）；沿路 40 m 內的 `tech`／`redLight`／`noise` 非測速、未標高架、地址無「高架」者，在該段由 `CameraAlertEngine.suppressedCameraIDs` 略過，追蹤中直接放掉、不記冷卻。偏離路線／英文指示／巡航不略過；測速類（含平面測速）、移動熱點照舊。資料端：一邊明寫高架、另一邊是無「高架」實際地址的官方設備不合併（135957 建國／市民高架兩支、基隆東岸高架與下方路口分開）。
-- **導航前先預覽**：選目的地→地點約 3 秒（或點）→整線預覽→開始導航或 10 秒自動開始；拖圖暫停倒數，可取消（`AppModel.NavigationPreview`／`NavigationPreviewCard`）。預覽不畫相機、照畫區間。
+- **導航前先預覽**：選目的地→地點約 3 秒（或點）→整線預覽→開始導航或 10 秒自動開始；拖圖或打開「更多」暫停倒數，可取消（`AppModel.NavigationPreview`／`NavigationPreviewCard`）。預覽不畫相機、照畫區間。
 - **搜尋與導航語言**／**地圖與搜尋的語言**：設定最上「跟隨iPhone／繁體中文／English」，按「立即重新開啟 App」回主畫面結束後再點圖示。MapKit無指定API，寫App的 `AppleLanguages`、重開生效，地址地區另設 `AppleLocale`；CI已核zh-Hant-TW路名／候選中文，zh-Hant／en lproj皆名「測速地圖」，不改整支英文iPhone。
 
 ## UI 設計原則（按鈕、提醒文字、橫幅）
@@ -104,7 +123,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - 同套按鈕／圓角、一個主要強調色動作；灰色只真停用，可按鍵不可像停用，顏色不分功能。文字「動詞＋受詞」，圖示有 `accessibilityLabel`、點擊 ≥44 pt。
 - 白話短句、獨看可懂、同件事同說法不重複；超速加「超速！」不只靠色；放不下先短句再縮字。
 - 紅＝超速、黃＝接近、橘＝區間／注意、綠＝正常／依速限；不透明底、白字 ≥4.5:1、小字不用 `.secondary`。
-- 同類同外觀、邊界齊、框最多再一層；動畫僅操作回應、尊重減少動態。
+- 同類同外觀、邊界齊、框最多再一層；動畫僅操作回應、尊重減少動態（唯一例外：測速頁背景動畫，見上）。
 - 新狀態加 CI／gallery，**實際看圖才完成**；測最窄／最長字／放大字。用系統字型，不用照片、Google Fonts、隨機色、hover、滿屏區塊、shader／捲動裝飾。
 
 ## 程式結構
@@ -129,11 +148,15 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - `-galleryUserCameras quick-button|quick-confirmation|quick-navigation|quick-camera|quick-section|unset|unset-edit`：行車按鈕／確認卡（含導航、照相、區間同屏）／速限未設詳情與修改表單；375pt、一般／放大字、iOS15也拍。確認卡示例固定顯示、不啟動定位／反查或倒數，不代表手勢／實播驗收。
 - `-galleryBeepInterval min|default|max`：正式嗶聲滑桿的0.5／5／10秒純記憶體設定示例，375pt一般／放大字，iOS15也拍，不讀寫個人偏好。
 - `-galleryTripLog list|empty|recording`：行車紀錄設定頁記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `TripLogs`。
+- `-gallerySpeedPage cruise|parked|ahead|camera|overspeed|section|section-fast|zero|approach|tech|stopped|motion-settings`：測速頁各狀態／動畫設定，可加 `-speedMotion road|sides|stars|off`；`-galleryControls idle|more`：下排按鈕平常／記錄中／導航超速／沒巡航，及更多選單／選車種。皆375pt記憶體示例，iOS15也拍；`-speedPage`（可配 `-demo`）直接進正式測速頁。
+- `-galleryRide recording|summary|list|empty|settings`：路線記錄中（淺灰底模擬淺色地圖）／摘要／清單／設定區塊記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `Rides`；`summary|summary-blue|summary-gps|summary-selected|summary-dark|summary-computing|summary-none` 加 `-galleryMiddle` 捲到快速道路・高架（分色／整條藍／只用 GPS／點一段放大／深色地圖／計算中／沒有走）。
 - `-gallerySavedPlaces search|assign|card|card-menu|settings|rename|banner-style`：常用地點搜尋／指定／選點卡星號與選單／管理／改名及A／B設定，記憶體示例、不讀寫個人地點或偏好；375pt一般／放大字，iOS15也拍。
+- `-switchPages 秒數`：測速頁和地圖一直互換，只給 CI 量記憶體（`docs\CI.md`「CPU 與記憶體」）。
 - `-search 文字`／`-typeSearch 文字`：搜尋／約45秒輸刪；`-settings` 設定；`-vehicleMode car|motorcycleRedYellow|motorcycleWhite` 車種覆寫不儲存。
 - `-mapCenter 緯度,經度 -mapSpan 度數` 範圍；`-previewTo 緯度,經度,名稱` 預覽；`-selectPlace 緯度,經度,名稱` 正式選點反查、不預覽，與previewTo並用則預覽優先。
 - `-routeLineStyle current|whiteCasing|darkCasing -mapEmphasis current|muted` 內部樣式不存。
-- `-routeStyleDemo -routeComparison preview|navigation3D` 固定師大至河岸示意，非可駛路線，不搜尋／規劃／貼齊／巡航；中心25.0165,121.5310朝南，預覽5,000 m／0°、導航3,800 m／55°，預設preview、新舊各3×2、15有備案；不改一般預覽倒數。
+- `-routeStyleDemo -routeComparison preview|navigation2D|navigation3D` 固定師大至河岸示意，非可駛路線，不搜尋／規劃／貼齊／巡航；中心25.0165,121.5310朝南，預覽5,000 m／0°、2D導航以灰藍分界點為中心1,500 m／0°、3D導航3,800 m／55°（導航兩種畫灰色已走段到離鏡頭中心最近處），預設preview、新舊各3×2、15有備案；不改一般預覽倒數。
+- `-mapStyle auto|roads|dark|apple` 底圖樣式暫時覆寫不存；styles 截圖 41／42 為三樣式×2D／3D×新舊地圖，15 拍 roads／dark 2D。
 
 ## 建置與測試
 
@@ -184,19 +207,27 @@ gh workflow run build-ipa.yml --repo sigma449/speed_camera_warning --ref copilot
 - struct放檔案層級非ViewBuilder，available不改作用域；MKAnnotationView.image的SF Symbol先點陣化才有色。
 - 背景定位會重啟程序，launch_app先terminate兩次、非巡航加-autoStartCruise NO；sheet／改鏡頭等啟動後1.2秒。
 - 截圖用固定routeStyleDemo，不依Apple當天規劃；存活／PID／搜尋完成政策見CI，PNG不證明內容／手勢／存活。
+- 回放即時向 Apple 要路線，**隧道封閉時會繞開而失敗**：2026-12-22 21:00～12-23 06:00 蘇澳—東澳南下線養護封閉（自由時報、ETtoday 刊登的公告），21:51、00:36 兩次東澳案例被改走台9丁（19.5 km、離隧道照相 2.3 km），報「缺少隧道推算」但 App 沒壞；02:36 又走隧道，早於公告的 06:00，原因沒查到。隧道類失敗先比對 `replay-tunnels-evidence` 的路線有沒有經過隧道、再查公路局封閉公告，封閉就等開放後（多為夜間，改白天）重跑，不放寬檢查。`67689eb` 把東澳起點移到往南車道，只修正被認成往北車道，**擋不住封路**。macOS 機器排隊滿 15 分鐘會被取消（steps=0），用 `gh run rerun RUN_ID --failed` 在同一個 run 只補那幾項。
 - pipefail禁 `指令 | grep -q`（SIGPIPE），先存再比。aboveLabels仍在3D建物下、無公開API置頂；muted不保證平坦，16+有overlay時showsBuildings無效，不能假稱修好。
 
 ## Git
 
-- **在 `copilot/test2-1108` 開發，尚未合併main；合併須使用者同意，不動main**。
+- **在 `copilot/test2-1108` 開發；2026-12-03 已合併一次到 main，之後再合併仍須使用者同意，平常不動main**。
 - **Copilot只本機commit，不push／觸發workflow**；驗收者負責遠端。
 - commit繁中、首行改什麼／內文原因、附Copilot Co-authored-by。
 - 不提交 `docs\speed_camera_detector_test2_1108.docx`／`docs\copilot_review.md`；調查、`build\survey2\`、`build\stage-f\`／原回放唯讀，不回復他人變更／放寬測試。
 
-## 目前進度（2026-12-02）
+## 目前進度（2026-12-23）
 
-`9b3ccd9`已push，完整驗收 run 46827592065 全過（iOS26／15、三組replay、IPA）；本機Python 836通過。2026-12-02 開 PR 合併到 main，**合併仍須使用者同意**。
-使用者 11 月下旬實車：大部分正常，剩照相點位正確性與北宜區間起終點太慢（`9030bcb` 改門架越線、待再測）；下列項目未逐項回報，不宣稱已通過。氣壓高架判斷只到第0步收資料，待使用者上下匝道的行車紀錄。
+`9b3ccd9`已push，完整驗收 run 46827592065 全過（iOS26／15、三組replay、IPA）；本機Python 836通過。2026-12-03 經使用者同意以 PR #3 合併到 main（`39413cd`）；分支未併回 main，只差 main 的每週資料 `cameras.json`。
+2026-12-07 `e066470`（滑掉＝停巡航）完整驗收 run 47744094920 全過、IPA 已給使用者；CI iOS26 log 有 13 次「背景啟動：不自動巡航」、15 為 0，正常啟動截圖仍自動巡航。待使用者實機重測：滑掉後只剩一個紀錄檔、定位箭頭幾秒內消失、卡片是否收掉。
+2026-12-07 `81e681c`（走過路段灰色、地圖樣式設定、語音跟媒體音量、iOS27絕對高度時間）完整驗收 run 47778114538 全過（screenshots=all），IPA 已給使用者；灰線只在 iOS26 模擬器的新舊地圖 3D 看圖確認（15 與 2D 當時沒拍到路線）；之後修設定說明（16+建物仍在）與 2D 對照鏡頭置中。待使用者實機：淺色／深色樣式觀感、媒體音量 0 時語音是否靜音、CarPlay 語音。使用者 12/10 回覆：三種樣式都不清楚（已改淺色）、兩次啟動沒有大聲語音但不確定、灰線未測。
+2026-12-10 `86560cb`（淺色地圖）完整驗收 run 48515634410 全過；`47fa1ca`（路線記錄＋Copilot 審查修正）run 48518960128 測試／iOS26／15／三組 replay 全過，IPA 工作排隊 15 分鐘沒分到 macOS 機器被取消（推測機器不足），未出包；`2faf9c5`（藍點）run 48531161629 全過、IPA 已給使用者，但 iOS 17+ 轉向時沒有指南針；`5062dc6` 修好，截圖 41 系列（run 48544266172，`all` 超過 50 分鐘上限被中斷、未出包）看過指南針在電池下方，完整驗收 run 48557756609（`full`）全過、IPA 已給使用者。按指南針轉回北方待實機。截圖看過：記錄按鈕／摘要／清單兩版一般與放大字正常。待實機：實際記錄一趟（鎖屏、隧道、停止巡航存檔）、G 值合不合理、淺色地圖觀感。
+2026-12-15 `f0376bf`（測速頁、下排按鈕收合）完整驗收 run 49480122033 全過，但看圖發現選車種蓋到車速、放大字時「開始巡航」被截斷、iPhone 7 放大字上半部沒對齊左邊，未交付；`c3efa61` 修好，完整驗收 run 49492325680（`full`）全過、兩版看圖確認、IPA 已給使用者。CI 截圖沒拍到設定的「停止巡航」（只在巡航中出現，截圖時沒巡航）。待實機：點車速膠囊進測速頁／按「地圖」回來、「更多」5 秒自動收合、滑掉 App 後定位箭頭消失、設定裡「停止巡航」。
+2026-12-17 `aad15ae`（測速頁三種動畫）run 49960118673 第一次卡在公路局 7040 回 403、重跑後全過，給過試用 IPA；`3d69c12`（停車停在原地、只有超速時收起）完整驗收 run 49990342974（`full`）全過、IPA 已給使用者。兩版看圖：照相點／區間／停車有動畫，超速／沒巡航沒有，`off` 前後兩張相同；兩側白點（小螢幕）與星空會從上方文字後面經過，但很暗、字清楚。待實機：流暢度、發熱耗電、會不會分心、淡出與再出現、「減少動態效果」。
+2026-12-18 模擬器 CPU／記憶體量測（`search-stress.yml` 的 `test=performance`／`performance-map`，見 `docs\CI.md`）：測速頁動畫 iOS 26 約15%、15 約6%，關閉／停車約2%，背景2～4%；5 分鐘長跑記憶體不持續成長、`leaks` 最多 288 B。iPhone 7 地圖約30～37%（車頭／北方朝上、有無區間差不多）。iOS 26 地圖常在 MapKit 重畫區間虛線（`overlayupdatequeue` 產生貼圖）時吃滿一核、靜下來約30%，模擬器 Metal 與忙碌主機會放大，實機未量。`ea374d5` 修貼路重複（每向只算一次，第一次開 App 貼完 iOS 15 709→365 秒、iOS 26 653→437 秒）。`4530fbf`（行車紀錄每 10 秒記 `perf`）完整驗收 run 50250115681（`full`）全過、IPA 已給使用者；兩版一般／放大字行車紀錄設定頁看過，加長的說明完整顯示。待實機：開行車紀錄騎一趟，比地圖／測速頁 CPU、掉電與發熱。
+2026-12-22 路線記錄「快速道路・高架」清單與「路線顏色」設定：`2792e1d` 完整驗收 run 51026679673 全過、IPA 已給使用者，看圖發現放大單段時「看全程」蓋住編號；`5cc0b29` 修好，完整驗收 run 51061592259（`full`）全過、兩版一般／放大字看圖確認、IPA 已給使用者。Swift 判斷與 Python 試算在三條合成軌跡一致。待實機：舊紀錄打開後路段對不對、iPhone 7 第一次判斷要多久（未量）、新騎一趟有沒有漏判／誤判、「動作與健身」詢問。
+使用者 11 月下旬實車：大部分正常，剩照相點位正確性與北宜區間起終點太慢（`9030bcb` 改門架越線、待再測）；下列項目未逐項回報，不宣稱已通過。氣壓高架判斷只到第0步收資料；2026-12-21「騎完再算」上下快速道路／高架的離線試算（12/5–6 五檔，OSM 路網＋氣壓＋紅燈停，見 `build\stage-elev\README.md`、未進 repo）使用者核對大部分正確，依回饋修正後兩機上下時間差 ≤25 秒；只驗過台北這幾條路；2026-12-22 已做進路線記錄。
 
 **待實機**：鎖屏／停巡航／滑掉分開看2分鐘過期／定位箭頭；全版選點／反查／相機分流／預覽／VoiceOver；iPhone7背景定位／語音／流暢度、主力跟隨動畫、7與12 Pro提示差；車種／重規劃、提醒時機／方向／近距、隧道GPS／北宜進出、台64晚150 m；CarPlay位置／尺寸／更新／非Dashboard通知與音訊（App未求通知權限、Apple未明說必要性）。
 

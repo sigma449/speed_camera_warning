@@ -113,3 +113,45 @@ public enum RoadSnapping {
         return GeoMath.distance(start, first) <= GeoMath.distance(start, last) ? path : path.reversed()
     }
 }
+
+/// 區間貼路的排隊：離地圖中心近的先做，一次只算一段。
+///
+/// 地圖每次移動都會把還沒貼齊的區間重新排進來；正在算的那段已經不在 pending 裡，
+/// 以前會被再排一次，第一次開 App 時每段都向 Apple 規劃兩次（2026-12-17 模擬器量測）。
+public struct SectionSnapQueue: Sendable {
+    private var pending: [String: SpeedSection] = [:]
+    /// 正在規劃的區間；算完（成功、失敗或暫時失敗）呼叫 `finish` 之前不會再排進來。
+    public private(set) var inFlight: String?
+
+    public init() {}
+
+    public var isEmpty: Bool { pending.isEmpty }
+
+    /// 已經在排隊或正在算。
+    public func contains(_ id: String) -> Bool { pending[id] != nil || inFlight == id }
+
+    public mutating func add(_ section: SpeedSection) {
+        guard !contains(section.id) else { return }
+        pending[section.id] = section
+    }
+
+    /// 取出離 center 最近的一段並標成正在算；沒有 center 時取任一段。
+    public mutating func next(near center: GeoPoint?) -> SpeedSection? {
+        let pick: SpeedSection?
+        if let center {
+            pick = pending.values.min {
+                (GeoMath.distance(center, $0.start), $0.id) < (GeoMath.distance(center, $1.start), $1.id)
+            }
+        } else {
+            pick = pending.values.min { $0.id < $1.id }
+        }
+        guard let pick else { return nil }
+        pending.removeValue(forKey: pick.id)
+        inFlight = pick.id
+        return pick
+    }
+
+    public mutating func finish(_ id: String) {
+        if inFlight == id { inFlight = nil }
+    }
+}

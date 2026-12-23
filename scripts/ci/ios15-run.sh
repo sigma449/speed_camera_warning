@@ -32,7 +32,8 @@ launch_app() {
   xcrun simctl terminate "${UDID}" "${BUNDLE_ID}" 2>/dev/null || true
   sleep 1
   local result
-  result=$(xcrun simctl launch --terminate-running-process "${UDID}" "${BUNDLE_ID}" "$@")
+  # 地圖樣式預設「自動」會看時間切換深淺；截圖固定淺色才能互相比較（App 取第一個 -mapStyle，各步驟可另外指定）。
+  result=$(xcrun simctl launch --terminate-running-process "${UDID}" "${BUNDLE_ID}" "$@" -mapStyle roads)
   echo "${result}"
   APP_PID="${result##*: }"
   if [[ ! "${APP_PID}" =~ ^[0-9]+$ ]]; then
@@ -117,6 +118,10 @@ shot "ios15-03-demo-near"
 sleep 60
 assert_running "展示模式（區間倒數）"
 shot "ios15-04-demo-section"
+
+launch_app -demo -speedPage
+sleep 22
+shot "ios15-02b-demo-speed-page"
 fi
 
 if selected smoke || selected map; then
@@ -183,6 +188,14 @@ launch_app -autoStartCruise NO -routeStyleDemo \
 wait_for_ui "map comparison ready mode=navigation3D style=whiteCasing emphasis=muted legacy=true source=demo"
 sleep 6
 shot "ios15-16-route-navigation3d-fallback"
+
+# 道路優先／深色底圖在 iOS 15（無 MKStandardMapConfiguration）只能關地標和建物。
+for map_style in roads dark; do
+  launch_app -autoStartCruise NO -routeStyleDemo -mapStyle "${map_style}" -routeComparison navigation2D
+  wait_for_ui "map comparison ready mode=navigation2D style=current emphasis=current legacy=true source=demo map=${map_style}"
+  sleep 6
+  shot "ios15-21-map-style-${map_style}-navigation2D"
+done
 fi
 
 if selected map; then
@@ -203,6 +216,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/saved-places-screenshots.sh"
 capture_saved_places "ios15-19-saved-places"
 source "$(dirname "${BASH_SOURCE[0]}")/trip-log-screenshots.sh"
 capture_trip_log "ios15-20-trip-log"
+source "$(dirname "${BASH_SOURCE[0]}")/ride-screenshots.sh"
+capture_rides "ios15-22-ride"
+source "$(dirname "${BASH_SOURCE[0]}")/speed-page-screenshots.sh"
+capture_speed_page "ios15-23"
 fi
 
 xcrun simctl spawn "${UDID}" log show --last 20m --style compact \

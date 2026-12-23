@@ -56,12 +56,18 @@ struct SettingsView: View {
                 Group {
                     Section {
                         Toggle("開啟 App 時自動開始巡航", isOn: $autoStartCruise)
+                        if model.isCruising {
+                            Button("停止巡航", role: .destructive) { model.stopCruise() }
+                        }
                     } header: {
                         Text("巡航")
                     } footer: {
-                        Text("開啟後，打開 App 就會開始偵測測速照相，不用再按 ▶︎。")
+                        Text("開啟後，打開 App 就會開始偵測測速照相，不用再按「開始巡航」。從多工畫面滑掉 App 也會停止巡航；只鎖定螢幕或切到別的 App 不會停。")
                     }
-                    Section("行車紀錄") {
+                    RideSettingsSection {
+                        RideListView(recorder: model.rideRecorder, isDaylight: model.isDaylight)
+                    }
+                    Section("行車紀錄（回報提醒問題用）") {
                         NavigationLink {
                             TripLogView(enabled: Binding(get: { model.tripLogEnabled }, set: model.setTripLogEnabled),
                                         recorder: model.tripRecorder)
@@ -81,6 +87,8 @@ struct SettingsView: View {
                     } footer: {
                         Text("只存在這支手機，不會上傳。搜尋目的地時會列在最上面，點一下就預覽路線。")
                     }
+                    MapStyleSettings()
+                    SpeedMotionSettings()
                     BannerStyleSettings()
                     Section {
                         Toggle("移動式熱點", isOn: $model.settings.mobileHotspotsEnabled)
@@ -158,7 +166,7 @@ struct SettingsView: View {
                     } header: {
                         Text("Live Activity")
                     } footer: {
-                        Text("iOS 26 起，Live Activity 會出現在 CarPlay 儀表板（Dashboard）。CarPlay 上的位置和大小由系統決定；想看得更清楚，可以到 iPhone「設定 → 一般 → CarPlay → 選擇車輛 → 顯示」開啟 Smart Display Zoom。「重要時刻跳出提醒」會在接近照相點、超速、區間開始和歸零時提醒；不在 Dashboard 頁面時，CarPlay 會顯示成畫面底部的通知。提醒會有系統提示音，覺得和語音重疊可以關掉。從 App 切換器滑掉 App 後，卡片會在停止更新約 2 分鐘後顯示「已停止更新」；要完全移除，請回 App 按「停止巡航」，或在鎖定畫面滑掉卡片。")
+                        Text("iOS 26 起，Live Activity 會出現在 CarPlay 儀表板（Dashboard）。CarPlay 上的位置和大小由系統決定；想看得更清楚，可以到 iPhone「設定 → 一般 → CarPlay → 選擇車輛 → 顯示」開啟 Smart Display Zoom。「重要時刻跳出提醒」會在接近照相點、超速、區間開始和歸零時提醒；不在 Dashboard 頁面時，CarPlay 會顯示成畫面底部的通知。提醒會有系統提示音，覺得和語音重疊可以關掉。從 App 切換器滑掉 App 後，卡片會在停止更新約 2 分鐘後顯示「已停止更新」；要完全移除，請在 App 設定的「巡航」按「停止巡航」，或在鎖定畫面滑掉卡片。")
                     }
                 }
 
@@ -171,6 +179,7 @@ struct SettingsView: View {
                     }
                     Text(RoadLineStore.attribution).font(.footnote).foregroundStyle(.secondary)
                     Text(RouteHintStore.attribution).font(.footnote).foregroundStyle(.secondary)
+                    Text(ExpresswayNetworkStore.attribution).font(.footnote).foregroundStyle(.secondary)
                     if let url = URL(string: "https://www.openstreetmap.org/copyright") {
                         Link("OSM 測速設備／公告定位道路：© OpenStreetMap 貢獻者（ODbL 1.0）", destination: url)
                             .font(.footnote)
@@ -195,7 +204,7 @@ struct SettingsView: View {
                 Button("恢復預設值", role: .destructive) { model.resetSettings() }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("提醒類型、提醒距離、超速警示、區間設定（含個別區間容許值）、聲音與 Live Activity 開關都會改回預設；車種、語言、自動巡航、我的照相點、導航畫面樣式、常用地點、行車紀錄開關與檔案不變。")
+                Text("提醒類型、提醒距離、超速警示、區間設定（含個別區間容許值）、聲音與 Live Activity 開關都會改回預設；車種、語言、自動巡航、我的照相點、地圖樣式、測速頁動畫、導航畫面樣式、常用地點、路線記錄與路線顏色、行車紀錄開關與檔案不變。")
             }
             .alert("要現在重新開啟 App 嗎？", isPresented: $showRestartNotice) {
                 Button("立即重新開啟") { restartForLanguage() }
@@ -269,6 +278,86 @@ struct BannerStyleSettings: View {
             Text(detail).font(.footnote).foregroundStyle(.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// 底圖樣式（2026-12-07 使用者要求接近 Google 導航、凸顯道路）。立即生效，「恢復預設值」不動。
+struct MapStyleSettings: View {
+    var selection: Binding<MapBaseStyle>? = nil
+
+    var body: some View {
+        if let selection {
+            Self.section(selection)
+        } else {
+            StoredSelection()
+        }
+    }
+
+    // 僅正式畫面建立 AppStorage；截圖使用記憶體 Binding。
+    private struct StoredSelection: View {
+        @AppStorage(AppPreferences.mapBaseStyleKey) private var style = MapBaseStyle.defaultStyle
+        var body: some View { MapStyleSettings.section($style) }
+    }
+
+    private static func section(_ selection: Binding<MapBaseStyle>) -> some View {
+        Section {
+            Picker("地圖樣式", selection: selection) {
+                ForEach(MapBaseStyle.allCases) { style in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(style.title)
+                        Text(style.detail).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .tag(style)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } header: {
+            Text("地圖樣式")
+        } footer: {
+            Text("前三種只留加油站、停車場和充電站，讓道路比較清楚。導航走過的路段一律顯示灰色。道路顏色和建物由 Apple 決定，App 無法修改。")
+        }
+    }
+}
+
+/// 測速頁背景動畫（2026-12-16 使用者三種都要、預設路面標線）。立即生效，「恢復預設值」不動。
+struct SpeedMotionSettings: View {
+    var selection: Binding<SpeedMotionStyle>? = nil
+
+    var body: some View {
+        if let selection {
+            Self.section(selection)
+        } else {
+            StoredSelection()
+        }
+    }
+
+    // 僅正式畫面建立 AppStorage；截圖使用記憶體 Binding。
+    private struct StoredSelection: View {
+        @AppStorage(AppPreferences.speedMotionStyleKey) private var style = SpeedMotionStyle.defaultStyle
+        var body: some View { SpeedMotionSettings.section($style) }
+    }
+
+    private static func section(_ selection: Binding<SpeedMotionStyle>) -> some View {
+        Section {
+            Picker("測速頁動畫", selection: selection) {
+                ForEach(SpeedMotionStyle.allCases) { style in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(style.title)
+                        Text(style.detail).font(.footnote).foregroundStyle(.secondary)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    .tag(style)
+                }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } header: {
+            Text("測速頁動畫")
+        } footer: {
+            Text("開得越快，動畫流得越快，停車就停住。超速時會淡出，只留提醒。動畫比較耗電；低耗電模式、手機過熱，或 iPhone 開啟「減少動態效果」時不會播放。")
+        }
     }
 }
 

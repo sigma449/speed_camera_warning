@@ -18,11 +18,17 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
     images = list((tmp_path / "screenshots").glob("*.png"))
     assert result.returncode == (64 if profile == "invalid" else 0), result.stdout + result.stderr
     assert "未取得畫面狀態" not in result.stdout, result.stdout
+    ios15 = entry == "ios15-run.sh"
+    speed_prefix = "ios15-23" if ios15 else "54"
+    demo_speed = "ios15-02b-demo-speed-page.png" if ios15 else "02b-demo-speed-page.png"
     if profile == "smoke":
         assert 1 <= len(images) <= 5, "日常 smoke 不能仍拍全套"
         assert not any("-route-" in path.name or "3d" in path.name for path in images)
+        assert not any(path.name == demo_speed or path.name.startswith(f"{speed_prefix}-") for path in images)
     elif profile == "full":
-        assert len(images) > 5
+        # 路線記錄快速道路・高架（2026-12-22）：設定＋7 個捲到該區塊的情境 × 2 種字級
+        assert len(images) == (139 if ios15 else 184)
+        assert (tmp_path / "screenshots" / demo_speed).exists()
         assert not any(path.name.startswith(("35-", "36-", "37-", "38-", "ios15-14-", "ios15-16-")) for path in images)
         prefix = "ios15-17-user-camera" if entry == "ios15-run.sh" else "47-user-camera"
         scenarios = ("place", "fixed", "fixed-current", "redLight", "redLight-current", "both",
@@ -50,6 +56,22 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
         for scenario in ("list", "empty", "recording"):
             for text in ("normal", "large-text"):
                 assert (tmp_path / "screenshots" / f"{trip_prefix}-{scenario}-{text}-375.png").exists()
+        ride_prefix = "ios15-22-ride" if entry == "ios15-run.sh" else "53-ride"
+        for scenario in ("recording", "summary", "list", "empty"):
+            for text in ("normal", "large-text"):
+                assert (tmp_path / "screenshots" / f"{ride_prefix}-{scenario}-{text}-375.png").exists()
+        assert not any(path.name.startswith(f"{ride_prefix}-button-") for path in images)
+        normal_speed = ("cruise", "parked", "camera", "overspeed", "section", "section-fast", "zero", "approach", "tech", "stopped",
+                        "motion-settings")
+        large_speed = ("camera", "section-fast", "stopped", "motion-settings")
+        assert {path.name for path in images if path.name.startswith(f"{speed_prefix}-")} == {
+            *(f"{speed_prefix}-speed-{scenario}-normal-375.png" for scenario in normal_speed),
+            *(f"{speed_prefix}-speed-{scenario}-large-text-375.png" for scenario in large_speed),
+            *(f"{speed_prefix}-controls-{page}-{text}-375.png"
+              for page in ("idle", "more") for text in ("normal", "large-text")),
+            *(f"{speed_prefix}-motion-{motion}{later}-normal-375.png"
+              for motion in ("road", "sides", "stars", "off") for later in ("", "-later")),
+        }
         if entry == "screenshots.sh":
             for name in ("29b-banners-navigation-camera-badge-375", "49b-banners-navigation-overspeed-badge-375",
                          "33b-banners-navigation-camera-badge-large-text-375",
@@ -129,20 +151,38 @@ capture_saved_places probe
     assert "-large-text-375" not in result.stdout
 
 
+@pytest.mark.parametrize("script,function,label", [("trip-log", "capture_trip_log", "行車紀錄"),
+                                                   ("ride", "capture_rides", "路線記錄"),
+                                                   ("speed-page", "capture_speed_page", "測速頁")])
 @pytest.mark.parametrize("failed_size", ["large", "accessibility-large"])
-def test_trip_log_capture_does_not_claim_large_text_if_setting_the_size_fails(tmp_path, failed_size):
+def test_captures_do_not_claim_large_text_if_setting_the_size_fails(tmp_path, failed_size, script, function, label):
     _, environment = shell_workspace(tmp_path)
     environment["FAILED_SIZE"] = failed_size
-    result = bash("-c", '''
+    result = bash("-c", f"source scripts/ci/{script}-screenshots.sh; CAPTURE={function}" + '''
 set -euo pipefail
-source scripts/ci/trip-log-screenshots.sh
 UDID=test-device
 launch_app() { :; }
 sleep() { :; }
 shot() { printf '%s\\n' "$1"; }
 xcrun() { [[ "${!#}" != "${FAILED_SIZE}" ]]; }
-capture_trip_log probe
+"${CAPTURE}" probe
 ''', cwd=tmp_path, env=environment)
     assert result.returncode != 0, result.stdout + result.stderr
-    assert "無法設定行車紀錄截圖的文字大小" in result.stdout
+    assert f"無法設定{label}截圖的文字大小" in result.stdout
     assert "-large-text-375" not in result.stdout
+
+
+def test_speed_page_capture_restores_text_size_after_screenshot_failure(tmp_path):
+    _, environment = shell_workspace(tmp_path)
+    result = bash("-c", '''
+set -euo pipefail
+source scripts/ci/speed-page-screenshots.sh
+UDID=test-device
+launch_app() { :; }
+sleep() { :; }
+shot() { [[ "$1" != "probe-speed-camera-large-text-375" ]]; }
+xcrun() { printf '%s\\n' "${!#}"; }
+capture_speed_page probe
+''', cwd=tmp_path, env=environment)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert result.stdout.splitlines() == ["large", "accessibility-large", "large"]

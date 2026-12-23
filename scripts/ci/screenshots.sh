@@ -60,7 +60,8 @@ launch_app() {
   xcrun simctl terminate "${UDID}" "${BUNDLE_ID}" 2>/dev/null || true
   sleep 1
   local result
-  result=$(xcrun simctl launch --terminate-running-process "${UDID}" "${BUNDLE_ID}" "$@")
+  # 地圖樣式預設「自動」會看時間切換深淺；截圖固定淺色才能互相比較（App 取第一個 -mapStyle，各步驟可另外指定）。
+  result=$(xcrun simctl launch --terminate-running-process "${UDID}" "${BUNDLE_ID}" "$@" -mapStyle roads)
   echo "${result}"
   APP_PID="${result##*: }"
   if [[ ! "${APP_PID}" =~ ^[0-9]+$ ]]; then
@@ -90,6 +91,7 @@ wait_for_ui() {
 
 wait_for_comparison() {
   local marker="map comparison ready mode=$1 style=$2 emphasis=$3 legacy=$4 source=demo"
+  if [[ -n "${5:-}" ]]; then marker+=" map=$5"; fi
   wait_for_ui "${marker}"
   sleep 6
 }
@@ -207,6 +209,10 @@ shot "03-demo-near-overspeed"
 sleep 65
 shot "04-demo-section-countdown"
 
+launch_app -demo -speedPage
+sleep 20
+shot "02b-demo-speed-page"
+
 # 3) 一般啟動（使用 App 內建的真實資料；預設會自動開始巡航）
 launch_app
 sleep 8
@@ -303,7 +309,7 @@ shot "16-preview-route"
 sleep 14
 shot "17-navigation-started"
 
-# 8) 車種：設定頁、底部按鈕的小字、兩種機車的路線預覽（從台北到新竹，紅黃牌應該走快速道路，白牌走平面道路）
+# 8) 車種：設定頁與兩種機車的路線預覽（從台北到新竹，紅黃牌應該走快速道路，白牌走平面道路）
 launch_app -autoStartCruise NO -settings -vehicleMode motorcycleRedYellow
 sleep 8
 shot "18-settings-red-yellow"
@@ -349,6 +355,18 @@ for style in current whiteCasing darkCasing; do
       -routeLineStyle "${style}" -mapEmphasis "${emphasis}" -routeComparison navigation3D
     wait_for_comparison navigation3D "${style}" "${emphasis}" false
     shot "36-route-navigation3d-${style}-${emphasis}"
+  done
+done
+
+# 底圖樣式：道路優先（預設）／深色／Apple 原樣，2D 與 3D 導航鏡頭都畫出灰色的已走路段。
+for map_style in roads dark apple; do
+  for mode in navigation2D navigation3D; do
+    launch_app -autoStartCruise NO -routeStyleDemo -mapStyle "${map_style}" -routeComparison "${mode}"
+    wait_for_comparison "${mode}" current current false "${map_style}"
+    shot "41-map-style-${map_style}-${mode}"
+    launch_app -legacyUI -autoStartCruise NO -routeStyleDemo -mapStyle "${map_style}" -routeComparison "${mode}"
+    wait_for_comparison "${mode}" current current true "${map_style}"
+    shot "42-map-style-legacy-${map_style}-${mode}"
   done
 done
 
@@ -416,6 +434,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/saved-places-screenshots.sh"
 capture_saved_places "51-saved-places"
 source "$(dirname "${BASH_SOURCE[0]}")/trip-log-screenshots.sh"
 capture_trip_log "52-trip-log"
+source "$(dirname "${BASH_SOURCE[0]}")/ride-screenshots.sh"
+capture_rides "53-ride"
+source "$(dirname "${BASH_SOURCE[0]}")/speed-page-screenshots.sh"
+capture_speed_page "54"
 fi
 
 # App 的紀錄（確認啟動參數、sheet、地圖範圍、區間貼齊、路線選擇有沒有生效）

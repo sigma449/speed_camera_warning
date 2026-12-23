@@ -131,14 +131,38 @@ final class LocationProvider: NSObject, CLLocationManagerDelegate {
     }
 
     static func fix(from location: CLLocation) -> VehicleFix {
-        let course: Double? = (location.course >= 0 && location.courseAccuracy >= 0 && location.courseAccuracy < 90)
+        let point = GeoPoint(lat: location.coordinate.latitude, lon: location.coordinate.longitude)
+        let measured: Double? = (location.course >= 0 && location.courseAccuracy >= 0 && location.courseAccuracy < 90)
             ? location.course : nil
-        return VehicleFix(point: GeoPoint(lat: location.coordinate.latitude, lon: location.coordinate.longitude),
+        #if targetEnvironment(simulator)
+        let course = measured ?? simulatedCourse(at: point, from: location)
+        #else
+        let course = measured
+        #endif
+        return VehicleFix(point: point,
                           speedMps: location.speed,   // 負值表示無效（見 VehicleFix.isReliable）
                           course: course,
                           horizontalAccuracy: max(0, location.horizontalAccuracy),
                           timestamp: location.timestamp)
     }
+
+    #if targetEnvironment(simulator)
+    private static var lastSimulated: (point: GeoPoint, course: Double?)?
+
+    /// 模擬器沿路線移動時沒有可用的行車方向，區間倒數與朝前的地圖都跑不到；用前後兩點補上。實機不編譯這段。
+    private static func simulatedCourse(at point: GeoPoint, from location: CLLocation) -> Double? {
+        let last = lastSimulated
+        if last == nil {
+            locationLog.notice("模擬定位沒有可用的行車方向：course \(location.course, privacy: .public)，誤差 \(location.courseAccuracy, privacy: .public)")
+        }
+        var course = last?.course
+        if let from = last?.point, (1...200).contains(GeoMath.distance(from, point)) {
+            course = GeoMath.bearing(from: from, to: point)
+        }
+        lastSimulated = (point, course)
+        return course
+    }
+    #endif
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         Task { @MainActor [weak self] in

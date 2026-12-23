@@ -9,74 +9,38 @@ private let uiLog = Logger(subsystem: "tw.speedcammap.app", category: "ui")
 /// 主畫面：全螢幕地圖，上方顯示提醒／導航資訊，下方是速度與操作按鈕。
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @AppStorage(AppPreferences.bannerCombineStyleKey) private var combineStyle: BannerCombineStyle = BannerCombineStyle.defaultStyle
+    @AppStorage(AppPreferences.mapBaseStyleKey) private var storedMapStyle: MapBaseStyle = MapBaseStyle.defaultStyle
+    @AppStorage(AppPreferences.speedMotionStyleKey) private var storedMotionStyle: SpeedMotionStyle = SpeedMotionStyle.defaultStyle
     @State private var placeFeedback: String?
     @StateObject private var follow = MapFollowController()
     @State private var visibleRegion: MKCoordinateRegion?
     @State private var selectedCameraID: String?
     @State private var showSearch = false
     @State private var showSettings = false
+    @State private var showSpeedPage = ProcessInfo.processInfo.arguments.contains("-speedPage")
+    @State private var moreMenu: BottomMenuPage?
     @State private var cameraEditor: UserCameraEditorRequest?
     /// 導航預覽的倒數（秒）；nil 表示沒有倒數。
     @State private var previewCountdown: Int?
-    /// 預覽時使用者拖動了地圖：停止自動前進，等使用者按。
+    /// 拖動地圖或打開更多選單後，停止自動前進，等使用者按。
     @State private var previewPaused = false
     @State private var reportedComparisonReady = false
 
     var body: some View {
         GeometryReader { viewport in
             ZStack {
-                map
-                    .ignoresSafeArea()
-
-                VStack(spacing: 8) {
-                    TopAlertBanners(progress: model.routeProgress, destination: model.destinationName,
-                                    section: model.sectionStatus, target: model.bannerTarget,
-                                    currentSpeed: model.currentSpeedKmh, style: BannerCombineStyle.resolved(stored: combineStyle))
-                    if let message = model.statusMessage {
-                        MessageBanner(text: message) { model.statusMessage = nil }
-                    }
-                    Spacer()
-                    if let preview = model.preview {
-                        NavigationPreviewCard(preview: preview,
-                                              countdown: previewCountdown,
-                                              onShowRoute: { model.showRoutePreview() },
-                                              onStart: { startPreviewedNavigation() },
-                                              onCancel: { cancelPreview() })
-                    } else {
-                        if let camera = model.quickCameraConfirmation, model.selectedMapPlace == nil,
-                           selectedCamera == nil, cameraEditor == nil {
-                            MapCardScrollView(maximumHeight: viewport.size.height * 0.4) {
-                                QuickCameraConfirmationCard(
-                                    onSpeedLimit: { limit in
-                                        cameraAction { try model.setQuickCameraSpeedLimit(limit, id: camera.id) }
-                                    },
-                                    onEdit: {
-                                        model.dismissQuickCameraConfirmation()
-                                        cameraEditor = UserCameraEditorRequest(camera: camera, isNew: false,
-                                            canChangeType: true,
-                                            currentHeading: model.suggestedCameraHeading(at: camera.point))
-                                    },
-                                    onUndo: { cameraAction { try model.undoQuickCamera(id: camera.id) } })
-                            }
-                        }
-                        if let place = model.selectedMapPlace {
-                            MapCardScrollView(maximumHeight: viewport.size.height * 0.65) {
-                                mapPlaceCard(place)
-                            }
-                        } else if let camera = selectedCamera {
-                            MapCardScrollView(maximumHeight: viewport.size.height * 0.65) {
-                                cameraDetail(camera)
-                            }
-                        }
-                        if model.selectedMapPlace == nil && model.mapAppearance.comparison == nil { recenterRow }
-                    }
-                    if model.selectedMapPlace == nil && model.mapAppearance.comparison == nil {
-                        BottomBar(showSearch: $showSearch, showSettings: $showSettings)
-                    }
+                if showSpeedPage {
+                    speedPage
+                        .transition(.opacity)
+                        .zIndex(1)
+                } else {
+                    mapPage(in: viewport)
+                        .transition(.opacity)
+                        .zIndex(0)
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 8)
             }
         }
         .sheet(isPresented: $showSearch) {
@@ -86,6 +50,16 @@ struct RootView: View {
         .sheet(isPresented: $showSettings) {
             SettingsView()
                 .environmentObject(model)
+        }
+        .sheet(item: $model.finishedRide) { entry in
+            AdaptiveNavigationStack {
+                RideDetailScreen(entry: entry, recorder: model.rideRecorder, isDaylight: model.isDaylight)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { model.finishedRide = nil }
+                        }
+                    }
+            }
         }
         .sheet(item: $cameraEditor) { request in
             UserCameraEditorView(request: request,
@@ -107,6 +81,7 @@ struct RootView: View {
             Text("請到「設定 → 隱私權與安全性 → 定位服務」允許「測速地圖」使用你的位置。")
         }
         .onAppear {
+            model.setSpeedPageVisible(showSpeedPage)
             uiLog.notice("RootView appeared; search=\(model.initialSearchQuery ?? "-", privacy: .public) region=\(model.initialMapRegion != nil, privacy: .public)")
             if model.demoMode {
                 follow.setInitial(region: MKCoordinateRegion(center: CameraStore.demoOrigin.coordinate,
@@ -114,6 +89,7 @@ struct RootView: View {
             }
         }
         .task {
+            await runPageSwitchTest()
             // 剛啟動時畫面還沒準備好，太早開 sheet 或改地圖範圍會被系統忽略，稍等一下再做（CI 截圖用的啟動參數）。
             guard model.initialSearchQuery != nil || model.initialMapRegion != nil
                     || model.initialPreviewTarget != nil || model.initialShowSettings
@@ -122,9 +98,15 @@ struct RootView: View {
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             guard !Task.isCancelled else { return }
             if let mode = model.mapAppearance.comparison {
-                follow.preview(cameraCenter: MapAppearance.demoCameraCenter,
-                               distance: mode == .preview ? 5_000 : 3_800,
-                               heading: 180, pitch: mode == .preview ? 0 : 55)
+                let distance: Double
+                switch mode {
+                case .preview: distance = 5_000
+                case .navigation2D: distance = 1_500
+                case .navigation3D: distance = 3_800
+                }
+                follow.preview(cameraCenter: mode == .navigation2D ? MapAppearance.demoSplitCoordinate
+                                   : MapAppearance.demoCameraCenter, distance: distance,
+                               heading: 180, pitch: mode == .navigation3D ? 55 : 0)
                 reportComparisonReady(mode: mode)
                 return
             }
@@ -144,7 +126,7 @@ struct RootView: View {
                 uiLog.notice("applied initial map region")
             }
             if model.initialSearchQuery != nil || model.searchTypingTest != nil {
-                showSearch = true
+                openSearch()
                 uiLog.notice("opened search sheet")
             }
         }
@@ -152,7 +134,10 @@ struct RootView: View {
             if let fix { follow.handle(fix) }
         }
         .onChange(of: model.preview?.key) { _ in
-            if model.preview != nil { selectedCameraID = nil }
+            if model.preview != nil {
+                selectedCameraID = nil
+                setSpeedPage(false)
+            }
             movePreviewCamera()
         }
         .onChange(of: selectedCameraID) { id in
@@ -173,6 +158,202 @@ struct RootView: View {
         .task(id: model.preview?.key) {
             await runPreviewTimer()
         }
+        .task(id: voiceOverEnabled ? nil : moreMenu) {
+            await dismissMoreMenuAfterDelay()
+        }
+        .task {
+            // 沒在巡航、畫面一直開著時，日出日落也要換地圖深淺
+            while !Task.isCancelled {
+                model.updateDaylight()
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+            }
+        }
+    }
+
+    private var speedPage: some View {
+        let speed = model.currentSpeedKmh
+        let target = model.cameraTarget
+        let content = SpeedPageContent(isCruising: model.isCruising, section: model.sectionStatus,
+                                       cameraTarget: target, approach: model.sectionApproach,
+                                       currentSpeedKmh: speed, settings: model.settings)
+        return SpeedPageView(content: content, currentSpeedKmh: speed,
+                             motionStyle: SpeedMotionStyle.resolved(stored: storedMotionStyle),
+                             vehicleModeName: model.vehicleMode.displayName,
+                             symbol: target?.camera.symbolName, rideStart: model.rideStart,
+                             statusMessage: model.statusMessage, onMap: { setSpeedPage(false) },
+                             onStartCruise: { model.startCruise() }, onRideStart: { model.startRide() },
+                             onRideFinish: { model.finishRide() }, onRideDiscard: { model.discardRide() },
+                             onCloseMessage: { model.statusMessage = nil })
+    }
+
+    private func setSpeedPage(_ visible: Bool) {
+        guard visible != showSpeedPage else { return }
+        if visible {
+            guard model.preview == nil else { return }
+            selectedCameraID = nil
+            setMoreMenu(nil)
+        } else {
+            visibleRegion = nil
+            follow.recenter(animated: false)
+        }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+            showSpeedPage = visible
+        }
+        model.setSpeedPageVisible(visible)
+    }
+
+    /// 量記憶體用（`-switchPages 秒數`）：一直在測速頁和地圖之間切換，看反覆掛載地圖會不會累積。平常立刻返回。
+    private func runPageSwitchTest() async {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let i = arguments.firstIndex(of: "-switchPages"), i + 1 < arguments.count,
+              let seconds = Double(arguments[i + 1]), (1...60).contains(seconds) else { return }
+        var count = 0
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            setSpeedPage(!showSpeedPage)
+            count += 1
+            uiLog.notice("page switch \(count, privacy: .public)")
+        }
+    }
+
+    private var showsMapControls: Bool {
+        model.selectedMapPlace == nil && model.mapAppearance.comparison == nil
+    }
+
+    private func mapPage(in viewport: GeometryProxy) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            mapWithControls(in: viewport)
+                .allowsHitTesting(moreMenu == nil)
+                .accessibilityHidden(moreMenu != nil)
+            if let moreMenu {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { setMoreMenu(nil) }
+                    .ignoresSafeArea()
+                    .accessibilityHidden(true)
+                    .transition(.identity)
+                    .zIndex(1)
+                moreMenuItems(moreMenu)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 64)
+                    .transition(reduceMotion ? .opacity : .offset(x: 0, y: 12).combined(with: .opacity))
+                    .zIndex(2)
+                BottomMoreButton(isOpen: true) { setMoreMenu(nil) }
+                    .padding(.trailing, 12)
+                    .padding(.bottom, 8)
+                    .transition(.identity)
+                    .zIndex(3)
+            }
+        }
+    }
+
+    private func mapWithControls(in viewport: GeometryProxy) -> some View {
+        ZStack {
+            map(topInset: viewport.safeAreaInsets.top)
+                .ignoresSafeArea()
+
+            if !isMapDark {
+                // App 固定深色外觀，狀態列是白字；淺色地圖上要墊暗才看得到時間和電量。
+                LinearGradient(colors: [.black.opacity(0.6), .black.opacity(0.35), .clear],
+                               startPoint: .top, endPoint: .bottom)
+                    .frame(height: viewport.safeAreaInsets.top + 12)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+
+            VStack(spacing: 8) {
+                TopAlertBanners(progress: model.routeProgress, destination: model.destinationName,
+                                section: model.sectionStatus, target: model.bannerTarget,
+                                currentSpeed: model.currentSpeedKmh, style: BannerCombineStyle.resolved(stored: combineStyle))
+                if let message = model.statusMessage {
+                    MessageBanner(text: message) { model.statusMessage = nil }
+                }
+                Spacer()
+                if let preview = model.preview {
+                    NavigationPreviewCard(preview: preview, countdown: previewCountdown,
+                                          onShowRoute: { model.showRoutePreview() },
+                                          onStart: { startPreviewedNavigation() }, onCancel: { cancelPreview() })
+                } else {
+                    mapCards(height: viewport.size.height)
+                    if showsMapControls { recenterRow }
+                }
+                if showsMapControls { bottomBar }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+        }
+    }
+
+    @ViewBuilder
+    private func mapCards(height: CGFloat) -> some View {
+        if let camera = model.quickCameraConfirmation, model.selectedMapPlace == nil,
+           selectedCamera == nil, cameraEditor == nil {
+            MapCardScrollView(maximumHeight: height * 0.4) {
+                QuickCameraConfirmationCard(
+                    onSpeedLimit: { limit in
+                        cameraAction { try model.setQuickCameraSpeedLimit(limit, id: camera.id) }
+                    },
+                    onEdit: {
+                        model.dismissQuickCameraConfirmation()
+                        cameraEditor = UserCameraEditorRequest(camera: camera, isNew: false,
+                            canChangeType: true, currentHeading: model.suggestedCameraHeading(at: camera.point))
+                    },
+                    onUndo: { cameraAction { try model.undoQuickCamera(id: camera.id) } })
+            }
+        }
+        if let place = model.selectedMapPlace {
+            MapCardScrollView(maximumHeight: height * 0.65) { mapPlaceCard(place) }
+        } else if let camera = selectedCamera {
+            MapCardScrollView(maximumHeight: height * 0.65) { cameraDetail(camera) }
+        }
+    }
+
+    private var bottomBar: some View {
+        BottomBar(isCruising: model.isCruising, currentSpeedKmh: model.currentSpeedKmh,
+                  speedLimit: model.displayedSpeedLimit, isOverspeed: model.isOverspeed,
+                  isPreviewing: model.preview != nil, isNavigating: model.route != nil, isMoreOpen: moreMenu != nil,
+                  onSpeedPage: { setSpeedPage(true) }, onStartCruise: { model.startCruise() },
+                  onSearch: { openSearch() }, onEndNavigation: { model.endNavigation() },
+                  onToggleMore: { setMoreMenu(.actions) })
+    }
+
+    private func moreMenuItems(_ page: BottomMenuPage) -> some View {
+        BottomMoreMenu(page: page, vehicleMode: model.vehicleMode,
+                       canStartRide: model.rideStart == nil && model.preview == nil,
+                       onRideStart: {
+                           setMoreMenu(nil)
+                           model.startRide()
+                       }, onVehicleMenu: { setMoreMenu(.vehicles) }, onSelectVehicle: { mode in
+                           setMoreMenu(nil)
+                           model.vehicleMode = mode
+                       }, onSettings: {
+                           setMoreMenu(nil)
+                           showSettings = true
+                       })
+    }
+
+    private func setMoreMenu(_ page: BottomMenuPage?) {
+        guard page != moreMenu else { return }
+        if page != nil, model.preview != nil {
+            previewPaused = true
+            previewCountdown = nil
+        }
+        withAnimation(.easeOut(duration: 0.18)) { moreMenu = page }
+    }
+
+    @MainActor
+    private func dismissMoreMenuAfterDelay() async {
+        guard !voiceOverEnabled, let page = moreMenu else { return }
+        try? await Task.sleep(nanoseconds: 5_000_000_000)
+        guard !Task.isCancelled, !voiceOverEnabled, moreMenu == page else { return }
+        setMoreMenu(nil)
+    }
+
+    private func openSearch() {
+        setMoreMenu(nil)
+        showSearch = true
     }
 
     private func mapPlaceCard(_ place: MapPlaceSelection.Place) -> some View {
@@ -226,14 +407,14 @@ struct RootView: View {
         let appearance = model.mapAppearance
         let legacy: Bool
         if #available(iOS 17, *), !LegacySupport.forced { legacy = false } else { legacy = true }
-        uiLog.notice("map comparison ready mode=\(mode.rawValue, privacy: .public) style=\(appearance.routeLineStyle.rawValue, privacy: .public) emphasis=\(appearance.emphasis.rawValue, privacy: .public) legacy=\(legacy, privacy: .public) source=demo")
+        uiLog.notice("map comparison ready mode=\(mode.rawValue, privacy: .public) style=\(appearance.routeLineStyle.rawValue, privacy: .public) emphasis=\(appearance.emphasis.rawValue, privacy: .public) legacy=\(legacy, privacy: .public) source=demo map=\(mapStyle.rawValue, privacy: .public)")
     }
 
-    /// 地點階段停 3 秒後看路線；路線階段倒數 10 秒後開始導航。使用者拖動地圖就停止自動前進。
+    /// 地點階段停 3 秒後看路線；路線階段倒數 10 秒後開始導航。
     private func runPreviewTimer() async {
-        previewPaused = false
+        previewPaused = moreMenu != nil
         previewCountdown = nil
-        guard let p = model.preview else { return }
+        guard !previewPaused, let p = model.preview else { return }
         switch p.stage {
         case .place:
             try? await Task.sleep(nanoseconds: 3_000_000_000)
@@ -263,37 +444,28 @@ struct RootView: View {
         model.cancelPreview()
     }
 
-    /// 右下角的「回到目前位置」按鈕。跟隨中再按一次會切換顯示方式（行進方向朝上 → 北方朝上 → 3D）。
+    /// 記錄中顯示已經過的時間；右側保留地圖操作。
     private var recenterRow: some View {
-        HStack(spacing: 8) {
-            Spacer()
-            if let toast = follow.toast {
-                Text(toast)
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: Capsule())
-                    .transition(.opacity)
-            }
-            VStack(spacing: 8) {
-                if model.canQuickCaptureCamera, selectedCamera == nil, cameraEditor == nil {
-                    QuickCameraButton(isEnabled: model.quickCameraCapture.canCapture(at: Date())) {
-                        cameraAction { try model.captureCurrentCamera() }
-                    }
+        RideControlsRow(rideStart: model.rideStart, toast: follow.toast, hideTrailing: moreMenu != nil,
+                        onFinish: { model.finishRide() },
+                        onDiscard: { model.discardRide() }) {
+            if model.canQuickCaptureCamera, selectedCamera == nil, cameraEditor == nil {
+                QuickCameraButton(isEnabled: model.quickCameraCapture.canCapture(at: Date())) {
+                    cameraAction { try model.captureCurrentCamera() }
                 }
-                Button {
-                    follow.buttonTapped()
-                } label: {
-                    Image(systemName: follow.buttonSymbol)
-                        .font(.system(size: 20, weight: .semibold))
-                        .frame(width: 48, height: 48)
-                        .background(.regularMaterial, in: Circle())
-                        .foregroundStyle(follow.isFollowing ? Color.blue : Color.primary)
-                        .shadow(radius: 2)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(follow.buttonAccessibilityLabel)
             }
+            Button {
+                follow.buttonTapped()
+            } label: {
+                Image(systemName: follow.buttonSymbol)
+                    .font(.system(size: 20, weight: .semibold))
+                    .frame(width: 48, height: 48)
+                    .background(.regularMaterial, in: Circle())
+                    .foregroundStyle(follow.isFollowing ? Color.blue : Color.primary)
+                    .shadow(radius: 2)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(follow.buttonAccessibilityLabel)
         }
     }
 
@@ -340,9 +512,9 @@ struct RootView: View {
     }
 
     @ViewBuilder
-    private var map: some View {
+    private func map(topInset: CGFloat) -> some View {
         if #available(iOS 17, *), !LegacySupport.forced {
-            modernMap
+            modernMap(topInset: topInset)
         } else {
             legacyMap
         }
@@ -354,7 +526,10 @@ struct RootView: View {
                       highlightedCameraID: model.cameraTarget?.camera.id,
                       selectedCameraID: $selectedCameraID,
                       routeLine: legacyRouteLine,
+                      traveledLine: traveledLine,
                       appearance: model.mapAppearance,
+                      baseStyle: mapStyle,
+                      isDark: isMapDark,
                       canSelectPlace: model.canSelectMapPlace,
                       pin: legacyPin,
                       sections: model.sectionOverlays,
@@ -386,6 +561,19 @@ struct RootView: View {
         return LegacyMapView.RouteLine(polyline: route.polyline, isPreview: false)
     }
 
+    /// 目前使用的底圖樣式：設定值，CI 可用 `-mapStyle` 暫時覆寫。
+    private var mapStyle: MapBaseStyle { MapBaseStyle.resolved(stored: storedMapStyle) }
+    private var isMapDark: Bool { mapStyle.isDark(daylight: model.isDaylight) }
+
+    /// 導航中已經走過的路段（灰色）；預覽路線不畫。
+    private var traveledLine: MKPolyline? {
+        if let mode = model.mapAppearance.comparison {
+            return mode.showsTraveled ? MapAppearance.demoTraveledPolyline : nil
+        }
+        guard model.preview == nil, model.route != nil else { return nil }
+        return model.traveledRoute
+    }
+
     private var legacyPin: LegacyMapView.Pin? {
         if let p = model.preview {
             return LegacyMapView.Pin(title: p.name, latitude: p.coordinate.latitude,
@@ -401,8 +589,10 @@ struct RootView: View {
     }
 
     @available(iOS 17, *)
-    private var modernMap: some View {
+    private func modernMap(topInset: CGFloat) -> some View {
         ModernMapView(model: model, follow: follow, cameras: visibleCameras, selectedCameraID: $selectedCameraID,
+                      baseStyle: mapStyle, isDark: isMapDark, traveledLine: traveledLine,
+                      topInset: topInset,
                       onRegionChange: { region in
                           visibleRegion = region
                           model.requestRoadSnapping(near: GeoPoint(lat: region.center.latitude, lon: region.center.longitude))
@@ -437,6 +627,8 @@ struct CameraMarker: View {
                 Image(systemName: "arrowtriangle.up.fill")
                     .font(.system(size: 9))
                     .foregroundStyle(.white)
+                    // 淺色地圖上白色三角形要有深色邊才看得到
+                    .shadow(color: .black.opacity(0.9), radius: 1)
                     .offset(y: highlighted ? -25 : -20)
                     .rotationEffect(.degrees(heading))
             }
