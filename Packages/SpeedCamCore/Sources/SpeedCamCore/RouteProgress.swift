@@ -133,43 +133,51 @@ public final class RouteProgressTracker {
 
         let (segment, projection) = locate(fix.point)
         lastSegment = segment
-        let along = cumulative[segment] + projection.t * (cumulative[segment + 1] - cumulative[segment])
-        let remaining = max(0, totalDistance - along)
-
         let isOffRoute = updateOffRoute(fix: fix, segment: segment, distance: projection.distance, events: &events)
+        let progress = makeProgress(segment: segment, projection: projection, isOffRoute: isOffRoute)
 
         // 路邊建物容許數十公尺誤差，但不能把遠處投影到終點當成抵達。
         let endpointRadius = max(arrivalDistance, offRouteDistance)
-        if !arrived && !isOffRoute && remaining <= arrivalDistance
+        if !arrived && !isOffRoute && progress.distanceRemaining <= arrivalDistance
             && projection.distance <= endpointRadius
             && GeoMath.distance(fix.point, polyline[polyline.count - 1]) <= endpointRadius {
             arrived = true
             events.append(.arrived)
         }
 
+        if !arrived && !isOffRoute && !steps.isEmpty {
+            announceIfNeeded(stepIndex: progress.nextStepIndex, instruction: progress.nextInstruction,
+                             distance: progress.distanceToNextManeuver, speedMps: fix.speedMps, events: &events)
+        }
+        return RouteProgressResult(events: events, progress: progress)
+    }
+
+    /// 只算走到哪裡，不播報、不判斷偏離或抵達，也不把任何一段標成念過。
+    /// 換新路線時先用上一筆定位更新畫面；轉彎語音留給下一筆定位照正常順序念。
+    public func progress(at point: GeoPoint) -> RouteProgress? {
+        guard polyline.count > 1 else { return nil }
+        let (segment, projection) = locate(point)
+        return makeProgress(segment: segment, projection: projection, isOffRoute: false)
+    }
+
+    // MARK: - 內部
+
+    private func makeProgress(segment: Int, projection: GeoMath.SegmentProjection, isOffRoute: Bool) -> RouteProgress {
+        let along = cumulative[segment] + projection.t * (cumulative[segment + 1] - cumulative[segment])
+        let remaining = max(0, totalDistance - along)
         // 下一個動作：還沒走完、而且有指示文字的第一步（第 0 步通常是空的）。
         let nextIndex = steps.indices.first { stepEnds[$0] > along + 0.5 && !steps[$0].instruction.isEmpty }
             ?? steps.indices.last { !steps[$0].instruction.isEmpty }
             ?? 0
-        let distToManeuver = steps.isEmpty ? remaining : max(0, stepEnds[nextIndex] - along)
-        let nextInstruction = steps.isEmpty ? "" : steps[nextIndex].instruction
-
-        if !arrived && !isOffRoute && !steps.isEmpty {
-            announceIfNeeded(stepIndex: nextIndex, instruction: nextInstruction,
-                             distance: distToManeuver, speedMps: fix.speedMps, events: &events)
-        }
-
-        let progress = RouteProgress(nextStepIndex: nextIndex, nextInstruction: nextInstruction,
-                                     distanceToNextManeuver: distToManeuver,
-                                     distanceRemaining: remaining,
-                                     distanceFromRoute: projection.distance,
-                                     isOffRoute: isOffRoute,
-                                     shortInstruction: steps.isEmpty ? nil : steps[nextIndex].shortInstruction,
-                                     hintID: steps.isEmpty ? nil : steps[nextIndex].hintID)
-        return RouteProgressResult(events: events, progress: progress)
+        return RouteProgress(nextStepIndex: nextIndex,
+                             nextInstruction: steps.isEmpty ? "" : steps[nextIndex].instruction,
+                             distanceToNextManeuver: steps.isEmpty ? remaining : max(0, stepEnds[nextIndex] - along),
+                             distanceRemaining: remaining,
+                             distanceFromRoute: projection.distance,
+                             isOffRoute: isOffRoute,
+                             shortInstruction: steps.isEmpty ? nil : steps[nextIndex].shortInstruction,
+                             hintID: steps.isEmpty ? nil : steps[nextIndex].hintID)
     }
-
-    // MARK: - 內部
 
     /// 回傳目前是不是已經判定偏離路線。
     private func updateOffRoute(fix: VehicleFix, segment: Int, distance: Double,

@@ -40,6 +40,24 @@ final class RouteProgressTests: XCTestCase {
         XCTAssertEqual(first.time, 100, accuracy: 1.5)
     }
 
+    /// 換新路線時先用上一筆定位更新畫面；還沒念的轉彎語音不能因此算成念過。
+    func testPreviewingProgressDoesNotConsumeTurnAnnouncements() throws {
+        let cases: [(meters: Double, spoken: Int?)] = [(1_320, 200), (1_480, nil)]
+        for (meters, spoken) in cases {
+            let tracker = lRoute()
+            let point = GeoMath.destination(from: origin, bearing: 0, distance: meters)
+            let preview = try XCTUnwrap(tracker.progress(at: point))
+            XCTAssertEqual(preview.nextInstruction, "右轉進入忠孝東路")
+            XCTAssertEqual(preview.distanceToNextManeuver, 1_500 - meters, accuracy: 1)
+            XCTAssertFalse(preview.isOffRoute)
+            let result = tracker.process(VehicleFix(point: point, speedMps: 10, course: 0,
+                                                    horizontalAccuracy: 5, timestamp: t0))
+            XCTAssertEqual(result.events,
+                           [.announce(stepIndex: 1, instruction: "右轉進入忠孝東路", distance: spoken)])
+            XCTAssertEqual(result.progress, preview)
+        }
+    }
+
     func testProgressDistances() {
         let tracker = lRoute()
         let fix = VehicleFix(point: GeoMath.destination(from: origin, bearing: 0, distance: 1_000),

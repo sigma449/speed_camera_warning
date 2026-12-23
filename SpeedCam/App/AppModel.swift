@@ -1108,9 +1108,9 @@ final class AppModel: ObservableObject {
                 self.route = plan.route
                 let warnings = [plan.warning?.text, self.navigation.routeHintWarning].compactMap { $0 }
                 self.statusMessage = warnings.isEmpty ? nil : warnings.joined(separator: "\n")
-                // 不等下一筆定位：藍線和下一步馬上換成新路線
+                // 不等下一筆定位：藍線和下一步馬上換成新路線；轉彎語音由下一筆定位念，才不會漏
                 if let fix = self.lastReliableFix {
-                    self.routeProgress = self.navigation.process(fix)?.progress
+                    self.routeProgress = self.navigation.progress(at: fix.point)
                 }
                 self.activity.update(self.activityState(), alert: nil)
             } catch {

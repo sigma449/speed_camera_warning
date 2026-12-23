@@ -119,6 +119,11 @@ final class NavigationController {
         tracker?.process(fix)
     }
 
+    /// 剛換上新路線時先更新畫面，不念也不跳過轉彎語音。
+    func progress(at point: GeoPoint) -> RouteProgress? {
+        tracker?.progress(at: point)
+    }
+
     /// 開始導航時額外念 Apple 首步；人工提示留給轉彎事件，避免起點連念兩次。
     var firstInstruction: String? {
         guard let first = tracker?.steps.first(where: { !$0.instruction.isEmpty }), first.hintID == nil else { return nil }
