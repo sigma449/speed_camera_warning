@@ -62,8 +62,9 @@ Linux 準備 ci-data
 ### 語音插播
 
 `test=speech` 在 iOS 26 與 iPhone 7／iOS 15.5 模擬器用 Release 版開 App 的 `-speechProbe`：導航念到一半時插播「100公尺，超速」和區間語音，
-隔 1.0～2.5 秒共五個時間點，每次再用「不等舊語音停下來就送新的」舊寫法做一次對照。`scripts\ci\speech-check.py` 只看系統回報的念完／取消，
-正式寫法沒有依序念完兩句緊急語音、或被插播的舊語音仍念完就失敗；對照組只印結果。log 只記字數，證據是 `speech-ios26-evidence`／`speech-ios15-evidence` 的 `speech.log`。
+隔 1.0～2.5 秒共五個時間點，每次再用「不等舊語音停下來就送新的」舊寫法做一次對照。`scripts\ci\speech-check.py` 只看系統回報的時間，
+正式寫法沒有依序念完兩句緊急語音、舊語音在插播後 2 秒內沒停、或排隊的舊語音仍念出來就失敗；對照組只印結果。
+iOS 26 對字尾切斷的句子也回報「念完」，所以看多久停下來、不看名稱。log 只記字數，證據是 `speech-ios26-evidence`／`speech-ios15-evidence` 的 `speech.log`。
 **不錄音，不能證明實機聽起來如何**。不下載照相點資料。
 
 ## 資料完整性與發布契約
