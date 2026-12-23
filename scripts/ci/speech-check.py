@@ -34,8 +34,11 @@ def rounds(log):
             result.append({"kind": match[1], "lengths": [int(n) for n in match.groups()[1:]], "start": None, "raw": []})
         elif result and message == "interrupt":
             result[-1]["start"] = at
-        elif result and (match := re.fullmatch(r"(finished|cancelled) (\d+)|session off", message)):
-            result[-1]["raw"].append((match[1] or message, int(match[2] or 0), at))
+        elif result and (match := re.fullmatch(r"(finished|cancelled) (\d+)", message)):
+            result[-1]["raw"].append((match[1], int(match[2]), at))
+        elif result and message == "session off" and result[-1]["start"]:
+            # 插播前就關的不算（restart 會先停止）；常在同一毫秒，要看先後順序，不能比時間
+            result[-1]["raw"].append((message, 0, at))
     for item in result:
         start, raw = item.pop("start"), item.pop("raw")
         item["events"] = [(name, count, round((at - start).total_seconds(), 2)) for name, count, at in raw] if start else []

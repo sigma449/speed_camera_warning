@@ -8,7 +8,7 @@ STOPPED, CRITICAL, SECTION = (0.4, "finished 40"), (2, "finished 8"), (4.4, "fin
 
 def check(*events):
     """events 是（插播後幾秒, 訊息）；舊語音 40 字、排隊 18 字，緊急語音 8、11 字。"""
-    lines = sorted([(-2, "round app 40 18 8 11"), (0, "interrupt"), *events])
+    lines = sorted([(-2, "round app 40 18 8 11"), (0, "interrupt"), *events], key=lambda line: line[0])
     item, = speech.rounds("".join(
         f"2026-12-23 12:00:{10 + at:06.3f} Df SpeedCam[1:2] [tw.speedcammap.app:speech] {text}\n" for at, text in lines))
     return speech.problems(item)
@@ -36,6 +36,15 @@ def test_interrupted_speech_is_judged_by_when_it_stops_not_by_the_event_name():
 def test_audio_must_stay_on_until_urgent_speech_ends():
     assert check(STOPPED, (1, "session off"), CRITICAL, SECTION) == ["還沒念完就關掉音訊"]
     assert check(STOPPED, CRITICAL, SECTION, (5, "session off")) == []
+
+
+def test_audio_turned_off_just_before_the_interrupt_is_ignored():
+    log = "".join(f"2026-12-23 12:00:{at} Df SpeedCam[1:2] [tw.speedcammap.app:speech] {text}\n" for at, text in (
+        ("10.000", "round restart 40 18 8 11"), ("12.000", "session off"), ("12.000", "interrupt"),
+        ("12.050", "finished 40"), ("13.700", "finished 8"), ("16.200", "finished 11"), ("16.600", "session off")))
+    item, = speech.rounds(log)
+    assert speech.problems(item) == []
+    assert [name for name, *_ in item["events"]].count("session off") == 1
 
 
 def test_time_limit_is_shorter_than_the_probe_waits_for_a_stuck_sentence():
