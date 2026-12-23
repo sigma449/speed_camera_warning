@@ -207,7 +207,7 @@ gh workflow run build-ipa.yml --repo sigma449/speed_camera_warning --ref copilot
 - struct放檔案層級非ViewBuilder，available不改作用域；MKAnnotationView.image的SF Symbol先點陣化才有色。
 - 背景定位會重啟程序，launch_app先terminate兩次、非巡航加-autoStartCruise NO；sheet／改鏡頭等啟動後1.2秒。
 - 截圖用固定routeStyleDemo，不依Apple當天規劃；存活／PID／搜尋完成政策見CI，PNG不證明內容／手勢／存活。
-- 回放即時向 Apple 要路線：2026-12-22 晚上東澳隧道案例被改繞台2戊／舊蘇花（19.5 km、離隧道照相 2.3 km），報「缺少隧道推算」但 App 沒壞；先比對 `replay-tunnels-evidence` 的路線有沒有經過隧道，再判斷是不是真的失敗，不放寬檢查。macOS 機器排隊滿 15 分鐘會被取消（steps=0），用 `gh run rerun RUN_ID --failed` 在同一個 run 只補那幾項。
+- 回放即時向 Apple 要路線，**隧道封閉時會繞開而失敗**：2026-12-22 21:00～12-23 06:00 蘇澳—東澳南下線養護封閉（自由時報、ETtoday 刊登的公告），21:51、00:36 兩次東澳案例被改走台9丁（19.5 km、離隧道照相 2.3 km），報「缺少隧道推算」但 App 沒壞；02:36 又走隧道，早於公告的 06:00，原因沒查到。隧道類失敗先比對 `replay-tunnels-evidence` 的路線有沒有經過隧道、再查公路局封閉公告，封閉就等開放後（多為夜間，改白天）重跑，不放寬檢查。`67689eb` 把東澳起點移到往南車道，只修正被認成往北車道，**擋不住封路**。macOS 機器排隊滿 15 分鐘會被取消（steps=0），用 `gh run rerun RUN_ID --failed` 在同一個 run 只補那幾項。
 - pipefail禁 `指令 | grep -q`（SIGPIPE），先存再比。aboveLabels仍在3D建物下、無公開API置頂；muted不保證平坦，16+有overlay時showsBuildings無效，不能假稱修好。
 
 ## Git
