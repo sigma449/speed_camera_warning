@@ -3,47 +3,45 @@ import re
 from test_workflow_contract import ROOT, script, workflow
 
 speech = script("speech-check.py")
-
-LOG = """2026-12-23 12:00:00.000 Df SpeedCam[1:2] [tw.speedcammap.app:speech] round {kind} 40 18 8 11
-2026-12-23 12:00:{stopped} Df SpeedCam[1:2] [tw.speedcammap.app:speech] {old} 40
-2026-12-23 12:00:04.000 Df SpeedCam[1:2] [tw.speedcammap.app:speech] {first} 8
-2026-12-23 12:00:07.000 Df SpeedCam[1:2] [tw.speedcammap.app:speech] finished 11
-"""
+STOPPED, CRITICAL, SECTION = (0.4, "finished 40"), (2, "finished 8"), (4.4, "finished 11")
 
 
-def sample(kind="app", first="finished", old="cancelled", stopped="01.400"):
-    return LOG.format(kind=kind, first=first, old=old, stopped=stopped)
+def check(*events):
+    """events 是（插播後幾秒, 訊息）；舊語音 40 字、排隊 18 字，緊急語音 8、11 字。"""
+    lines = sorted([(-2, "round app 40 18 8 11"), (0, "interrupt"), *events])
+    item, = speech.rounds("".join(
+        f"2026-12-23 12:00:{10 + at:06.3f} Df SpeedCam[1:2] [tw.speedcammap.app:speech] {text}\n" for at, text in lines))
+    return speech.problems(item)
 
 
 def test_urgent_speech_must_finish_in_order_after_the_interrupted_one():
-    good, lost = speech.rounds(sample() + sample(kind="immediate", first="cancelled"))
-    assert (good["kind"], lost["kind"]) == ("app", "immediate")
-    assert good["events"] == [("cancelled", 40, 0.4), ("finished", 8, 3.0), ("finished", 11, 6.0)]
-    assert speech.problems(good) == []
-    assert speech.problems(lost) == ["緊急語音沒有依序念完"]
-    stopped, critical, section = good["events"]
-    good["events"] = [stopped, critical, section, ("finished", 18, 9.0)]
-    assert speech.problems(good) == ["排隊中的舊語音仍然念出來"]
-    good["events"] = [stopped, section, critical]
-    assert speech.problems(good) == ["緊急語音沒有依序念完"]
+    assert check(STOPPED, CRITICAL, SECTION) == []
+    assert check(STOPPED, (2, "cancelled 8"), SECTION) == ["緊急語音沒有依序念完"]
+    assert check(STOPPED, (2, "finished 11"), (4, "finished 8")) == ["緊急語音沒有依序念完"]
+    # 卡住：被結束時才回報第一句，第二句不見了
+    assert check(STOPPED, (7, "finished 8")) == ["緊急語音沒有依序念完"]
+    assert check(STOPPED, CRITICAL, (6.5, "finished 11")) == ["緊急語音太晚念完"]
+    assert check(STOPPED, CRITICAL, SECTION, (8, "finished 18")) == ["排隊中的舊語音仍然念出來"]
 
 
 def test_interrupted_speech_is_judged_by_when_it_stops_not_by_the_event_name():
-    # iOS 26 在字尾切斷也回報 finished
-    assert speech.problems(speech.rounds(sample(old="finished"))[0]) == []
-    for old in ("finished", "cancelled"):
-        late, early = (speech.rounds(sample(old=old, stopped=at))[0] for at in ("03.100", "00.500"))
-        assert speech.problems(late) == ["舊語音沒有及時停下來"]
-        assert speech.problems(early) == ["插播前就念完了，沒有測到插播"]
-    silent = speech.rounds(sample())[0]
-    silent["events"] = silent["events"][1:]
-    assert speech.problems(silent) == ["舊語音沒有及時停下來"]
+    for name in ("finished", "cancelled"):
+        assert check((0.4, f"{name} 40"), CRITICAL, SECTION) == []
+        assert check((2.1, f"{name} 40"), (3, "finished 8"), SECTION) == ["舊語音沒有及時停下來"]
+        assert check((-0.5, f"{name} 40"), CRITICAL, SECTION) == ["插播前就念完了，沒有測到插播"]
+    assert check(CRITICAL, SECTION) == ["舊語音沒有及時停下來"]
 
 
-def test_interrupt_times_match_the_app_probe():
+def test_audio_must_stay_on_until_urgent_speech_ends():
+    assert check(STOPPED, (1, "session off"), CRITICAL, SECTION) == ["還沒念完就關掉音訊"]
+    assert check(STOPPED, CRITICAL, SECTION, (5, "session off")) == []
+
+
+def test_scenario_names_match_the_app_probe():
     source = (ROOT / "SpeedCam/Alerts/SpeechProbe.swift").read_text(encoding="utf-8")
-    listed = re.search(r"for wait in \[([\d., ]+)\]", source)[1]
-    assert [float(value) for value in listed.split(",")] == speech.WAITS
+    names = re.findall(r"^        case (\w+)$", source.split("private struct Speaker")[0], re.M)
+    assert names == [*speech.CHECKED, *speech.CONTROLS]
+    assert set(speech.COLD) <= set(names) and set(speech.CHECKED) <= set(speech.COLD)
 
 
 def test_speech_check_runs_on_both_systems_only_when_asked():

@@ -35,8 +35,7 @@ public struct SpeechPlaybackState: Sendable {
     }
 }
 
-/// 插播時舊的語音念到字尾才停；停下來之前就交給語音引擎的新語音，可能跟舊的一起被清掉。
-/// 所以先留在這裡，等舊的停了再依序送出。
+/// 插播時舊的語音念到字尾才停，新的先留在這裡，等舊的停了再依序念。
 public struct SpeechHold<Utterance> {
     private var held: [Utterance] = []
     /// 正在等舊的停下來。

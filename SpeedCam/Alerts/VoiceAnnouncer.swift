@@ -9,7 +9,11 @@ import SpeedCamCore
 /// - 嗶聲用程式產生的 WAV，不需要另外的音檔。
 @MainActor
 final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
-    private let synthesizer = AVSpeechSynthesizer()
+    private var synthesizer = AVSpeechSynthesizer()
+    /// 換下來的語音引擎：留著讓它停完，下次更換才釋放。
+    private var retiredSynthesizer: AVSpeechSynthesizer?
+    /// 插播時最多等舊語音幾秒；近距提醒不能一直等。
+    private let stopTimeout: TimeInterval
     private let voice = AVSpeechSynthesisVoice(language: "zh-TW")
     private var beepPlayer: AVAudioPlayer?
     private var passPlayer: AVAudioPlayer?
@@ -31,7 +35,8 @@ final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
         didSet { if !beepEnabled { stopFixedCameraBeep() } }
     }
 
-    override init() {
+    init(stopTimeout: TimeInterval = 1) {
+        self.stopTimeout = stopTimeout
         super.init()
         synthesizer.delegate = self
         beepPlayer = try? AVAudioPlayer(data: ToneGenerator.overspeedBeep())
@@ -73,7 +78,7 @@ final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 
-    /// 舊的念到字尾才停；真的停了才送出新的，否則新的可能跟舊的一起被清掉。
+    /// 舊的念到字尾才停，停了才念新的；等太久就直接切斷。
     private func interruptSpeech(with utterance: AVSpeechUtterance) {
         let alreadyStopping = speechHold.isWaiting
         speechHold.interrupt(with: utterance)
@@ -82,12 +87,9 @@ final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
             speakHeld()
             return
         }
-        speechHoldTimeout = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
+        speechHoldTimeout = Task { @MainActor [weak self, stopTimeout = self.stopTimeout] in
+            try? await Task.sleep(nanoseconds: UInt64(stopTimeout * 1_000_000_000))
             guard !Task.isCancelled, let self, self.speechHold.isWaiting else { return }
-            // 近距提醒不能一直等：系統沒回報就直接切斷
-            Logger(subsystem: "tw.speedcammap.app", category: "speech").error("舊語音 1 秒內沒有回報停止")
-            self.synthesizer.stopSpeaking(at: .immediate)
             self.speakHeld()
         }
     }
@@ -95,7 +97,17 @@ final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
     private func speakHeld() {
         speechHoldTimeout?.cancel()
         speechHoldTimeout = nil
+        replaceSynthesizer()
         for utterance in speechHold.release() { synthesizer.speak(utterance) }
+    }
+
+    /// 切斷過的語音引擎不再用：切斷後馬上交給它的新語音可能卡住不念，再下一句也會不見
+    /// （2026-12-23 iOS 26 模擬器實測）。
+    private func replaceSynthesizer() {
+        synthesizer.stopSpeaking(at: .immediate)
+        retiredSynthesizer = synthesizer
+        synthesizer = AVSpeechSynthesizer()
+        synthesizer.delegate = self
     }
 
     func synchronizeFixedCameraBeep(target: CameraTarget?, fix: VehicleFix?,
@@ -254,7 +266,7 @@ final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
         speechHold.reset()
         speechHoldTimeout?.cancel()
         speechHoldTimeout = nil
-        synthesizer.stopSpeaking(at: .immediate)
+        replaceSynthesizer()
         beepPlayer?.stop()
         passPlayer?.stop()
         stopFixedCameraBeep()
@@ -306,6 +318,7 @@ final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
         }
         do {
             try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            Logger(subsystem: "tw.speedcammap.app", category: "speech").notice("session off")
         } catch {
             Logger(subsystem: "tw.speedcammap.app", category: "audio")
                 .error("音訊工作階段停用失敗：\(error.localizedDescription, privacy: .public)")
@@ -314,19 +327,22 @@ final class VoiceAnnouncer: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor [weak self] in self?.speechEnded(utterance, result: "finished") }
+        let source = ObjectIdentifier(synthesizer)
+        Task { @MainActor [weak self] in self?.speechEnded(utterance, from: source, result: "finished") }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor [weak self] in self?.speechEnded(utterance, result: "cancelled") }
+        let source = ObjectIdentifier(synthesizer)
+        Task { @MainActor [weak self] in self?.speechEnded(utterance, from: source, result: "cancelled") }
     }
 
-    private func speechEnded(_ utterance: AVSpeechUtterance, result: String) {
+    private func speechEnded(_ utterance: AVSpeechUtterance, from source: ObjectIdentifier, result: String) {
         // 只記字數、不記內容；CI 靠這行確認插播的語音有念完
         Logger(subsystem: "tw.speedcammap.app", category: "speech")
             .notice("\(result, privacy: .public) \(utterance.speechString.count)")
         playbackState.finish(ObjectIdentifier(utterance))
-        if speechHold.isWaiting { speakHeld() }
+        // 換下來的引擎晚到的回報，不能當成正在念的這句停了
+        if speechHold.isWaiting, source == ObjectIdentifier(synthesizer) { speakHeld() }
         updateFixedBeepVolume()
         scheduleDeactivate(after: 0.4)
     }
