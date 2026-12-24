@@ -11,7 +11,7 @@ capture_beep_settings() {
     fi
     for scenario in min default max distances; do
       launch_app -autoStartCruise NO -gallery -galleryBeepInterval "${scenario}"
-      sleep 2
+      sleep 3
       shot "${prefix}-${scenario}-${text}-375"
     done
   done

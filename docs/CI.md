@@ -124,9 +124,14 @@ CI 的截圖 `auto`：App／Shared／Widget／`scripts/ci`／`project.yml` 改�
 沒有縮短展示倒數或外部服務等待。UI-ready 缺失仍警告拍圖；**App 存活查不到、程序被換掉或截圖失敗則失敗**。
 PNG 存在不代表 App 存活，也不代表人工看圖、POI／長按手勢、語音或 CarPlay 已驗收。
 
-**已知缺口（2026-12-24）**：iOS 26 模擬器剛開機的前幾分鐘，偶爾有 1～2 次啟動超過 10 秒還沒執行到 App 寫第一行紀錄的地方；
-截圖固定等 8～10 秒就拍，會拍到全白或主畫面，程序還在所以檢查照樣通過。`5062dc6`、`c3efa61`、`aad15ae`、`3d69c12`、`5cc0b29`、`0fc91fa` 都遇過，只出現在最前面的 `01*`。
-看圖先看 `01*`；`ios26-evidence` 的 `app-log.log` 沒有該 PID 的 `arguments:` 那行，就是還沒開始執行。原因是模擬器太忙，還是 App 啟動時在等語音等系統服務，還沒查。
+**App 有畫面之後拍的才算數（2026-12-24）**：iOS 26 模擬器剛開機的前幾分鐘，偶爾有 1～2 次啟動要十幾秒才有畫面；以前固定等 8～10 秒就拍，
+會拍到全白或主畫面，程序還在所以存活檢查照樣通過（12 月有 8 個版本的截圖遇過，全白 13 張、主畫面 1 張，都在最前面的 `01*`）。
+現在 App 的第一個畫面送出後會把程序編號寫進 `screenshots/launch/first-screen`（路徑由環境變數 `SPEEDCAM_FIRST_SCREEN` 指定，只在模擬器編譯，IPA 不含）。
+每次啟動的第一張拍完後，`scripts\ci\launch-check.py` 核對：記號是本次程序寫的、啟動 5 秒內出現、開拍前已滿 1 秒，而且狀態列以下不是整片同一個顏色。
+不合格就把那張移到 `launch/`、收集證據，再用同樣參數重新啟動、等同樣久重拍；**三次都不行就失敗**。檢查都在拍完之後，正常啟動時拍的時間和以前一樣。
+
+兩版的 `launch/` 跟截圖一起上傳：`times.csv` 每次啟動一列（幾秒後有畫面、幾秒後拍、問題）；被退回的圖叫 `<截圖>-<第幾次>.png`，
+旁邊的 `*-sample-*.txt` 是 App 當時停在哪個函式、`*-busy-*.txt` 是整機最忙的程序、`*-system.log` 是 App 和 SpringBoard 的系統紀錄。搜尋壓測自己啟動 App，另有完成檢查，不在此列。
 
 ### H12／H13 我的照相點截圖
 
@@ -364,6 +369,7 @@ H5（使用者 2026-11-16 決定）讓闖紅燈也走兩段；RouteProbe 的相�
 |---|---|
 | `screenshots.sh`／`ios15-run.sh` 引入 capture-groups、none、各 `if selected` | 原情境只是分組，full 不包含 styles；未知情境回 64，沒有刪原截圖或大幅砍等待 |
 | 兩腳本＋search-stress 寫 `simulator-udid.txt` | always 診斷可找回本次模擬器，不靠猜最後一台 |
+| 兩腳本引入 `simulator-capture.sh` | `launch_app`／`shot` 合併成一份；每次啟動的第一張要過 `launch-check.py`，見「CI 分流、截圖與下載」 |
 | `assert_running` 的三次查詢 | 保存 launchctl 輸出；本輪 PID＋bundle 才成功；程序缺失回 1、三次查不到回 2，另嘗試留失敗圖 |
 | `STRESS_START`／`check_search_finished` | JSON stdout 與 simctl stderr 分檔，保存真退出碼、列位元組數／PID／開始時間及錯誤片段；仍嚴格驗合法 JSON、本輪 PID／時間與完成訊息，完成後再查程序存活。空輸出、壞 JSON、查詢失敗或缺完成事件都不通過 |
 | search-stress `failures`／最後 exit | 拒絕非正整數 runs；失敗輪數大於零回 1，不被診斷 echo 蓋成 0 |
