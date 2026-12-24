@@ -22,6 +22,7 @@ def main(argv=None):
         "xcode-version": ["xcodebuild", "-version"],
         "swift-version": ["xcrun", "swift", "--version"],
         "simulator-list": ["xcrun", "simctl", "list", "-j"],
+        "host-processes": ["ps", "-Ao", "time,etime,pcpu,pid,comm", "-r"],  # 整個工作期間誰用掉最多 CPU
     }
     udid_file = Path("screenshots/simulator-udid.txt")
     if udid_file.exists():

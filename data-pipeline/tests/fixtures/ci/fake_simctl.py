@@ -48,6 +48,8 @@ elif args[:2] == ["simctl", "launch"]:
         if arg.startswith("--stderr="):
             (state_path.parent / "screenshots" / Path(arg.split("=", 1)[1]).name).write_text("", encoding="utf-8")
     print(f"tw.speedcammap.app: {1000 + state['round']}")
+elif "bootout" in args:
+    pass
 elif "launchctl" in args:
     state["queries"] += 1
     save()

@@ -45,6 +45,10 @@ printf '%s\n' "${UDID}" > "${OUT}/simulator-udid.txt"
 
 xcrun simctl boot "${UDID}" || true
 xcrun simctl bootstatus "${UDID}" -b
+# 雲端 Mac 是虛擬機，iOS 26 模擬器的推播服務拿不到裝置憑證，每秒重試約 12 次、一直寫錯誤紀錄，
+# 連同兩個 diagnosticd 長期佔掉大半個核心（iOS 15 沒有）。App 不用推播，開機後就停掉它。
+xcrun simctl spawn "${UDID}" launchctl bootout system/com.apple.apsd ||
+  echo "::warning::無法停掉模擬器的推播服務，截圖會比較慢"
 xcrun simctl status_bar "${UDID}" override --time "9:41" --batteryState charged --batteryLevel 100 || true
 xcrun simctl install "${UDID}" "${APP_PATH}"
 xcrun simctl privacy "${UDID}" grant location "${BUNDLE_ID}" || true
