@@ -34,8 +34,8 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
         launches = json.loads((tmp_path / "sim-state.json").read_text())["launches"]
         if not ios15:  # iOS 26 的搜尋壓測自己啟動 App，另有完成檢查
             launches = [arguments for arguments in launches if "-typeSearch" not in arguments]
-        assert len(checked) == len(launches), "每次啟動的第一張都要確認 App 有畫面"
-        assert all(line.endswith(",") for line in checked), "正常啟動不能重拍"
+        assert len(checked) == len(launches), "每次啟動都要等 App 有畫面"
+        assert all(line.split(",")[2] == "正常" for line in checked), "正常啟動不能重來"
         assert (tmp_path / "screenshots" / demo_speed).exists()
         assert not any(path.name.startswith(("35-", "36-", "37-", "38-", "ios15-14-", "ios15-16-")) for path in images)
         prefix = "ios15-17-user-camera" if entry == "ios15-run.sh" else "47-user-camera"

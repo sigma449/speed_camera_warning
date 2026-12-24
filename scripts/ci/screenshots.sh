@@ -173,17 +173,17 @@ fi
 
 if selected map; then
 # 2) 展示模式：假軌跡以 62 km/h 往北開，600 m 處有速限 50 的測速照相，1.2 km 處進入區間
+# 每秒走 17 m：第 21 秒約離 250 m、第 32 秒約離 60 m，約 72 秒進入區間
 launch_app -demo
-sleep 20
+until_second 20
 shot "02-demo-pre-alert"
-sleep 10
+until_second 31
 shot "03-demo-near-overspeed"
-# 約 70 秒才會進入區間，CI 的速度又不固定，多等一點才一定拍得到倒數橫幅
-sleep 65
+until_second 95
 shot "04-demo-section-countdown"
 
 launch_app -demo -speedPage
-sleep 20
+until_second 20
 shot "02b-demo-speed-page"
 
 # 3) 一般啟動（使用 App 內建的真實資料；預設會自動開始巡航）
@@ -273,13 +273,13 @@ launch_app -autoStartCruise NO -settings
 sleep 8
 shot "14-settings-language"
 
-# 7) 導航預覽：先看地點（約 3 秒）→ 路線預覽（倒數 10 秒）→ 開始導航（會開始巡航，所以放最後）
+# 7) 導航預覽：先看地點（有畫面後 1.2～4.2 秒）→ 路線預覽（倒數 10 秒）→ 開始導航（會開始巡航，所以放最後）
 launch_app -autoStartCruise NO -previewTo "25.0478,121.5170,台北車站"
-sleep 4
+until_second 2.5
 shot "15-preview-place"
-sleep 5
+until_second 9
 shot "16-preview-route"
-sleep 14
+until_second 24
 shot "17-navigation-started"
 
 # 8) 車種：設定頁與兩種機車的路線預覽（從台北到新竹，紅黃牌應該走快速道路，白牌走平面道路）

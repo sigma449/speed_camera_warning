@@ -47,31 +47,54 @@ def test_only_a_picture_without_anything_below_the_status_bar_is_blank(tmp_path,
     assert not check.blank(png(tmp_path / "screen.png", SCREEN, kind))
 
 
-@pytest.mark.parametrize("first,shot,owner,rows,problem", [
-    (0.8, 8.4, 7, SCREEN, ""),
-    (-0.3, 2.6, 7, SCREEN, ""),
-    (None, 8.4, 7, SCREEN, "App 還沒有畫面"),
-    (8.5, 8.4, 7, SCREEN, "App 還沒有畫面"),
-    (18.9, 19.6, 7, SCREEN, "18.9 秒才有畫面"),
-    (2.0, 2.6, 7, SCREEN, "0.6 秒就拍"),
-    (0.8, 8.4, 6, SCREEN, "不是本次的 7"),
-    (0.8, 8.4, 7, STATUS_BAR, "同一個顏色"),
-])
-def test_shot_counts_only_after_this_launch_has_shown_its_screen(tmp_path, first, shot, owner, rows, problem):
-    times = {"launched": 0, "asked": shot - 0.2, "shot": shot, "first-screen": first}
-    for name, at in times.items():
-        if at is not None:
-            (tmp_path / name).write_text(str(owner), encoding="utf-8")
-            os.utime(tmp_path / name, (1_800_000_000 + at,) * 2)
-    waited, found = check.verify(tmp_path, 7, png(tmp_path / "01-page.png", rows))
-    assert waited == pytest.approx(shot - 0.2, abs=0.01), "重新啟動後要等同樣久"
-    assert problem in found and bool(problem) == bool(found)
-    header, row = csv.reader((tmp_path / "times.csv").open(encoding="utf-8"))
-    assert row == ["01-page", "7", "" if first is None else f"{first:.2f}", f"{shot:.2f}", found]
+def screen(directory, pid, at):
+    (directory / "first-screen").write_text(str(pid), encoding="utf-8")
+    os.utime(directory / "first-screen", (at,) * 2)
 
 
-def test_evidence_shows_where_the_app_was_stuck_and_how_long_it_took(tmp_path, monkeypatch):
-    commands = []
+def rows(directory):
+    return list(csv.reader((directory / "times.csv").open(encoding="utf-8")))[1:]
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """sleep 只把時間往前撥；events 是（時間, 動作），撥過去就執行。"""
+    class Clock:
+        now, events = 1_800_000_000.0, []
+
+    def sleep(seconds):
+        Clock.now += seconds
+        for event in [event for event in Clock.events if event[0] <= Clock.now]:
+            Clock.events.remove(event)
+            event[1]()
+
+    Clock.events = []
+    monkeypatch.setattr(check.time, "time", lambda: Clock.now)
+    monkeypatch.setattr(check.time, "sleep", sleep)
+    return Clock
+
+
+@pytest.mark.parametrize("delay", [-0.3, 0.8, 5.7])
+def test_waiting_ends_when_this_launch_has_shown_its_screen(tmp_path, clock, delay):
+    start = clock.now
+    if delay < 0:
+        screen(tmp_path, 7, start + delay)
+    else:
+        clock.events.append((start + delay, lambda: screen(tmp_path, 7, start + delay)))
+    assert check.wait(tmp_path, 7, "device", "-gallery -galleryMiddle") == 0
+    assert max(0, delay) <= clock.now - start < max(0, delay) + 0.3, "有畫面就要馬上回來，之後的等待才準"
+    assert rows(tmp_path) == [["7", f"{delay:.2f}", "正常", "-gallery -galleryMiddle"]]
+
+
+@pytest.mark.parametrize("passed,left", [(3, "17.00"), (25, "0.00")])
+def test_moving_pictures_are_timed_from_the_first_screen(tmp_path, clock, capsys, passed, left):
+    screen(tmp_path, 7, clock.now - passed)
+    assert check.main(["remaining", str(tmp_path), "20"]) == 0
+    assert capsys.readouterr().out.strip() == left
+
+
+def test_slow_launch_leaves_evidence_of_where_it_was_stuck(tmp_path, clock, capsys, monkeypatch):
+    start, commands = clock.now, []
 
     def run(command, **_):
         commands.append(command)
@@ -79,59 +102,57 @@ def test_evidence_shows_where_the_app_was_stuck_and_how_long_it_took(tmp_path, m
             raise subprocess.TimeoutExpired(command, 90)
         return subprocess.CompletedProcess(command, 0, "Call graph\n", "")
 
-    def sleep(_):
-        if len(commands) >= 8:  # 第二次取樣之後才有畫面
-            (tmp_path / "first-screen").write_text("7", encoding="utf-8")
-            os.utime(tmp_path / "first-screen", (now[0],) * 2)
-        now[0] += 5
-
-    now = [1_800_000_012.0]
     monkeypatch.setattr(check.subprocess, "run", run)
     monkeypatch.setattr(check.shutil, "which", lambda name: name)
-    monkeypatch.setattr(check.time, "time", lambda: now[0])
-    monkeypatch.setattr(check.time, "sleep", sleep)
-    (tmp_path / "launched").touch()
-    os.utime(tmp_path / "launched", (1_800_000_000,) * 2)
-    assert check.investigate(tmp_path, "01b-1", 7, "device", 60) == "啟動後 22.0 秒才有畫面"
-    samples = [command for command in commands if "sample" in command]
-    assert samples == [["sudo", "-n", "sample", "7", "2"]] * 2
-    assert "Call graph" in (tmp_path / "01b-1-sample-2.txt").read_text(encoding="utf-8")
-    assert "無法執行" in (tmp_path / "01b-1-busy-1.txt").read_text(encoding="utf-8"), "證據收不到要寫原因"
+    screen(tmp_path, 6, start)  # 前一個程序留下的不算
+    clock.events.append((start + 22, lambda: screen(tmp_path, 7, start + 22)))
+    assert check.wait(tmp_path, 7, "device", "-gallery") == check.NOT_READY, "太慢就要重新啟動"
+    assert rows(tmp_path) == [["7", "22.00", "太慢", "-gallery"]]
+    assert "::warning::App 啟動後 22.0 秒才有畫面（-gallery）" in capsys.readouterr().out
+    assert [command for command in commands if "sample" in command] == [["sudo", "-n", "sample", "7", "2"]] * 2
+    assert "Call graph" in (tmp_path / "7-sample-2.txt").read_text(encoding="utf-8")
+    assert "無法執行" in (tmp_path / "7-busy-1.txt").read_text(encoding="utf-8"), "證據收不到要寫原因"
     assert commands[-1][:7] == ["xcrun", "simctl", "spawn", "device", "log", "show", "--start"]
     assert "processID == 7" in commands[-1][-1]
 
 
-def test_evidence_says_when_the_app_never_showed_a_screen(tmp_path, monkeypatch):
+def test_launch_that_never_shows_a_screen_stops_waiting(tmp_path, clock, capsys, monkeypatch):
+    start = clock.now
     monkeypatch.setattr(check.shutil, "which", lambda _: None)
-    (tmp_path / "launched").touch()
-    assert "還是沒有畫面" in check.investigate(tmp_path, "01b-1", 7, "device", 0)
-    assert "找不到 sample" in (tmp_path / "01b-1-sample-1.txt").read_text(encoding="utf-8")
+    assert check.wait(tmp_path, 7, "device", "-gallery") == check.NOT_READY
+    assert clock.now - start == pytest.approx(check.STUCK, abs=0.3)
+    assert rows(tmp_path) == [["7", "", "太慢", "-gallery"]]
+    assert "一直沒有畫面" in capsys.readouterr().out
+    assert "找不到 sample" in (tmp_path / "7-sample-3.txt").read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("scenario,reason", [("late-once", "App 還沒有畫面"), ("blank-once", "同一個顏色")])
-def test_early_shot_is_replaced_after_relaunching_with_the_same_arguments(tmp_path, scenario, reason):
-    env = dict(fake_simulator(tmp_path, scenario), LAUNCH_WAIT_SECONDS="0")
+def smoke(tmp_path, scenario):
+    env = dict(fake_simulator(tmp_path, scenario), LAUNCH_WAIT_SCALE="0")
     result = bash("scripts/ci/ios15-run.sh", "Fake.app", "smoke", cwd=tmp_path, env=env)
+    launches = json.loads((tmp_path / "sim-state.json").read_text())["launches"]
+    return result, launches, {path.name for path in (tmp_path / "screenshots").glob("*.png")}
+
+
+def test_slow_launch_is_repeated_with_the_same_arguments_before_any_picture(tmp_path):
+    result, launches, pictures = smoke(tmp_path, "late-once")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert reason in result.stderr
-    pictures = tmp_path / "screenshots"
-    assert {path.name for path in pictures.glob("*.png")} == {"ios15-01-cruise.png", "ios15-05-settings.png"}
-    assert [path.name for path in (pictures / "launch").glob("*.png")] == ["ios15-01-cruise-1.png"]
-    first, again, settings = json.loads((tmp_path / "sim-state.json").read_text())["launches"]
-    assert first == again and "-settings" in settings
-    rows = list(csv.reader((pictures / "launch" / "times.csv").open(encoding="utf-8")))[1:]
-    assert [(row[0], bool(row[4])) for row in rows] == [
-        ("ios15-01-cruise", True), ("ios15-01-cruise", False), ("ios15-05-settings", False)]
+    assert "::warning::App 啟動後一直沒有畫面" in result.stdout
+    assert pictures == {"ios15-01-cruise.png", "ios15-05-settings.png"}
+    assert len(launches) == 3 and launches[0] == launches[1] and "-settings" in launches[2]
+    assert [row[2] for row in rows(tmp_path / "screenshots" / "launch")] == ["太慢", "正常", "正常"]
+    assert result.stdout.index("::warning::") < result.stdout.index("已截圖")
 
 
-@pytest.mark.parametrize("scenario,launches,reason", [
-    ("never-ready", 3, "啟動三次"), ("broken-picture", 1, "無法判定")])
-def test_picture_without_a_confirmed_screen_never_passes(tmp_path, scenario, launches, reason):
-    env = dict(fake_simulator(tmp_path, scenario), LAUNCH_WAIT_SECONDS="0")
-    result = bash("scripts/ci/ios15-run.sh", "Fake.app", "smoke", cwd=tmp_path, env=env)
+@pytest.mark.parametrize("scenario,launched,reason", [
+    ("never-ready", 3, "啟動三次都沒有及時出現畫面"),
+    ("blank-once", 1, "整片空白"),
+    ("broken-picture", 1, "整片空白，或無法判定")])
+def test_run_fails_without_a_confirmed_picture(tmp_path, scenario, launched, reason):
+    result, launches, pictures = smoke(tmp_path, scenario)
     assert result.returncode != 0, result.stdout
     assert reason in result.stdout and "已截圖" not in result.stdout
-    assert len(json.loads((tmp_path / "sim-state.json").read_text())["launches"]) == launches
+    assert len(launches) == launched
+    assert bool(pictures) == (scenario != "never-ready"), "沒有畫面就不能拍"
 
 
 def test_first_screen_marker_exists_only_in_simulator_builds():

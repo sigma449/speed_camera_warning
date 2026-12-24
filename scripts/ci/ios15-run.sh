@@ -83,17 +83,17 @@ fi
 if selected map; then
 # 2) 展示模式：假軌跡以 62 km/h 往北開，會碰到照相點提醒、超速、區間倒數
 launch_app -demo
-sleep 22
+until_second 20
 assert_running "展示模式（接近照相點）"
 shot "ios15-02-demo-camera"
-sleep 12
+until_second 31
 shot "ios15-03-demo-near"
-sleep 60
+until_second 95
 assert_running "展示模式（區間倒數）"
 shot "ios15-04-demo-section"
 
 launch_app -demo -speedPage
-sleep 22
+until_second 20
 shot "ios15-02b-demo-speed-page"
 fi
 
@@ -130,12 +130,12 @@ shot "ios15-08-sections"
 
 # 7) 導航預覽：汽車、紅黃牌、白牌（iOS 15 不能要求避開高速，機車應該會跳提醒）
 launch_app -autoStartCruise NO -previewTo "25.0478,121.5170,台北車站"
-sleep 5
+until_second 2.5
 shot "ios15-09-preview-place"
-sleep 5
+until_second 9
 assert_running "導航預覽"
 shot "ios15-10-preview-route"
-sleep 14
+until_second 24
 assert_running "開始導航"
 shot "ios15-11-navigation"
 launch_app -autoStartCruise NO -vehicleMode motorcycleRedYellow -previewTo "24.8016,120.9717,新竹車站"
