@@ -1,6 +1,7 @@
 import csv
 import json
 import os
+import re
 import struct
 import subprocess
 import zlib
@@ -86,11 +87,23 @@ def test_waiting_ends_when_this_launch_has_shown_its_screen(tmp_path, clock, del
     assert rows(tmp_path) == [["7", f"{delay:.2f}", "正常", "-gallery -galleryMiddle"]]
 
 
-@pytest.mark.parametrize("passed,left", [(3, "17.00"), (25, "0.00")])
-def test_moving_pictures_are_timed_from_the_first_screen(tmp_path, clock, capsys, passed, left):
-    screen(tmp_path, 7, clock.now - passed)
-    assert check.main(["remaining", str(tmp_path), "20"]) == 0
-    assert capsys.readouterr().out.strip() == left
+@pytest.mark.parametrize("name", ["screenshots.sh", "ios15-run.sh"])
+def test_screens_that_move_on_stand_still_for_their_picture(name):
+    """拍照指令自己可能晚十幾秒，算好第幾秒去拍一定會有拍錯的時候：每張各自啟動、停在要拍的那一刻。"""
+    text = (ROOT / "scripts" / "ci" / name).read_text(encoding="utf-8")
+    launches = [launch for launch in re.split(r"(?m)^ *launch_app\b", text)[1:]
+                if re.search(r"-demo\b|-previewTo\b", launch.split("\n")[0])]
+    pictures = [re.findall(r'(?m)^ *shot "([^"]+)"', launch) for launch in launches]
+    assert [len(shots) for shots in pictures] == [1] * len(launches)
+    moving = [shots[0] for launch, shots in zip(launches, pictures)
+              if not re.search(r"-demoStop \d+|-previewHold (place|route)\b", launch.split("\n")[0])]
+    assert [re.sub(r"^(ios15-)?\d+-", "", shot) for shot in moving] in (
+        ["demo-section-countdown", "navigation-started"], ["demo-section", "navigation"]), "只有這兩種畫面會停留很久"
+
+
+def test_app_can_stand_still_for_a_picture():
+    assert 'forKey: "demoStop"' in (ROOT / "SpeedCam" / "Data" / "CameraStore.swift").read_text(encoding="utf-8")
+    assert 'forKey: "previewHold"' in (ROOT / "SpeedCam" / "Map" / "RootView.swift").read_text(encoding="utf-8")
 
 
 def test_slow_launch_leaves_evidence_of_where_it_was_stuck(tmp_path, clock, capsys, monkeypatch):

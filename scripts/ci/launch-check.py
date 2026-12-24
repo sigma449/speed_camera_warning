@@ -3,7 +3,7 @@
 
 模擬器剛開機時整台機器過載，App 可能十幾秒都還沒開始執行；只等固定秒數會拍到全白或主畫面，
 程序卻在，存活檢查照樣通過（2026-12）。App 的第一個畫面送出後會寫記號檔 first-screen（見 SpeedCamApp.swift），
-之後的等待都從那時起算，展示開車、導航預覽這種會一直往前走的畫面，每次才拍得到同一刻。
+之後的等待都從那時起算。
 """
 import argparse
 import csv
@@ -17,7 +17,7 @@ import zlib
 
 BUNDLE = "tw.speedcammap.app"
 NOT_READY = 3
-LATE = 10  # 秒。2026-12-24 兩版 286 次啟動幾乎都在 3 秒內有畫面，機器過載時最慢 5.7 秒；更慢就重新啟動
+LATE = 10  # 秒。2026-12-24 兩版共 932 次啟動，923 次在 3 秒內有畫面，機器過載時也有 8.5 秒的；14.8、40.6 秒那兩次重新啟動就正常
 STUCK = 60  # 秒。收集證據時最多等到啟動後多久，才知道是慢還是卡死
 
 
@@ -118,18 +118,12 @@ def main(argv=None):
     action.add_argument("pid", type=int)
     action.add_argument("udid")
     action.add_argument("--arguments", default="")
-    action = actions.add_parser("remaining", help="離有畫面後第幾秒還差幾秒")
-    action.add_argument("directory", type=Path)
-    action.add_argument("second", type=float)
     action = actions.add_parser("picture", help="截圖不能整片空白")
     action.add_argument("picture", type=Path)
     options = parser.parse_args(argv)
     if options.action == "wait":
         return wait(options.directory, options.pid, options.udid, options.arguments,
                     float(os.environ.get("LAUNCH_WAIT_SCALE", 1)))
-    if options.action == "remaining":
-        print(f"{max(0, (options.directory / 'first-screen').stat().st_mtime + options.second - time.time()):.2f}")
-        return 0
     return NOT_READY if blank(options.picture) else 0
 
 

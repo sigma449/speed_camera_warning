@@ -142,7 +142,8 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 
 ### 啟動參數（CI／內部用途，不代表手勢或實播驗收）
 
-- `-demo`／`-demoIfEmpty`：展示／空才展示；`-autoStartCruise NO`：不自巡航；`-legacyUI`：強制舊流程。
+- `-demo`／`-demoIfEmpty`：展示／空才展示；`-demoStop 秒數`：展示的車開到那一刻就停住（22＝離照相點 220 m、31＝70 m）；`-autoStartCruise NO`：不自巡航；`-legacyUI`：強制舊流程。
+- 環境變數 `SPEEDCAM_FIRST_SCREEN=檔案路徑`（只在模擬器編譯）：第一個畫面送出後寫入程序編號；CI 等到它才開始算秒數、拍照，見 `docs\CI.md`「CI 分流、截圖與下載」。
 - `-gallery` 看Activity，以下gallery選項均配它：`-galleryMiddle`／`-galleryBottom` 中／底部；`-galleryBanners` 手機長字；`-galleryBanners -galleryHints` 人工提示／170×78 navHint。
 - `-galleryBanners -galleryBannerPair camera|section|zero|rerouting|overspeed -galleryWidth 375|390`：導航＋相機／區間／歸零／重規劃或照相超速（「超速！」）同屏；camera／overspeed 頁另列近距、轉彎點60 m內、科技執法等主從狀態，標題標出合併方式。`-bannerCombine stacked|swap|badge` 覆寫合併方式（內部比對用，不儲存）；CI 的 `29b／33b／49b／50b` 是方案 B。
 - `-galleryTypes mobile|tech|noise`：三類CarPlay三尺寸／鎖屏／動態島，加 `-galleryBanners -galleryWidth 375` 看手機詳情；`-galleryLock` 鎖屏／動態島（外框示意）；`-galleryStale` 過期三尺寸，可加Lock；`-galleryPlaces` 375 pt長名稱／地址及反查中／失敗，可加Bottom。
@@ -156,7 +157,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - `-switchPages 秒數`：測速頁和地圖一直互換，只給 CI 量記憶體（`docs\CI.md`「CPU 與記憶體」）。
 - `-speechProbe all|app|cutoff|restart|reuseWord|reuseCut`：導航念到一半插播緊急語音，結果只寫 log，只給 CI 用（`docs\CI.md`「語音插播」）。
 - `-search 文字`／`-typeSearch 文字`：搜尋／約45秒輸刪；`-settings` 設定；`-vehicleMode car|motorcycleRedYellow|motorcycleWhite` 車種覆寫不儲存。
-- `-mapCenter 緯度,經度 -mapSpan 度數` 範圍；`-previewTo 緯度,經度,名稱` 預覽；`-selectPlace 緯度,經度,名稱` 正式選點反查、不預覽，與previewTo並用則預覽優先。
+- `-mapCenter 緯度,經度 -mapSpan 度數` 範圍；`-previewTo 緯度,經度,名稱` 預覽，加 `-previewHold place|route` 停在地點卡／路線卡不往下走；`-selectPlace 緯度,經度,名稱` 正式選點反查、不預覽，與previewTo並用則預覽優先。
 - `-routeLineStyle current|whiteCasing|darkCasing -mapEmphasis current|muted` 內部樣式不存。
 - `-routeStyleDemo -routeComparison preview|navigation2D|navigation3D` 固定師大至河岸示意，非可駛路線，不搜尋／規劃／貼齊／巡航；中心25.0165,121.5310朝南，預覽5,000 m／0°、2D導航以灰藍分界點為中心1,500 m／0°、3D導航3,800 m／55°（導航兩種畫灰色已走段到離鏡頭中心最近處），預設preview、新舊各3×2、15有備案；不改一般預覽倒數。
 - `-mapStyle auto|roads|dark|apple` 底圖樣式暫時覆寫不存；styles 截圖 41／42 為三樣式×2D／3D×新舊地圖，15 拍 roads／dark 2D。
@@ -210,6 +211,7 @@ gh workflow run build-ipa.yml --repo sigma449/speed_camera_warning --ref copilot
 - struct放檔案層級非ViewBuilder，available不改作用域；MKAnnotationView.image的SF Symbol先點陣化才有色。
 - 背景定位會重啟程序，launch_app先terminate兩次、非巡航加-autoStartCruise NO；sheet／改鏡頭等啟動後1.2秒。
 - 截圖用固定routeStyleDemo，不依Apple當天規劃；存活／PID／搜尋完成政策見CI，PNG不證明內容／手勢／存活。
+- 公路局 7040 會擋掉一部分 GitHub 機器（`data / prepare` 失敗、log 寫「來源回傳 HTML」）：隔一下 `gh run rerun RUN_ID --failed` 換一台；使用者的電腦一直拿不到，不能從本機判斷來源有沒有恢復。
 - 回放即時向 Apple 要路線，**隧道封閉時會繞開而失敗**：2026-12-22 21:00～12-23 06:00 蘇澳—東澳南下線養護封閉（自由時報、ETtoday 刊登的公告），21:51、00:36 兩次東澳案例被改走台9丁（19.5 km、離隧道照相 2.3 km），報「缺少隧道推算」但 App 沒壞；02:36 又走隧道，早於公告的 06:00，原因沒查到。隧道類失敗先比對 `replay-tunnels-evidence` 的路線有沒有經過隧道、再查公路局封閉公告，封閉就等開放後（多為夜間，改白天）重跑，不放寬檢查。`67689eb` 把東澳起點移到往南車道，只修正被認成往北車道，**擋不住封路**。macOS 機器排隊滿 15 分鐘會被取消（steps=0），用 `gh run rerun RUN_ID --failed` 在同一個 run 只補那幾項。
 - pipefail禁 `指令 | grep -q`（SIGPIPE），先存再比。aboveLabels仍在3D建物下、無公開API置頂；muted不保證平坦，16+有overlay時showsBuildings無效，不能假稱修好。
 
@@ -238,6 +240,7 @@ gh workflow run build-ipa.yml --repo sigma449/speed_camera_warning --ref copilot
 **已知問題／待辦**：
 - **山路繞彎提早算通過（2026-12-23 發現，牽涉冷卻規格，待使用者決定）**：`behindAndClose`（直線 <200 m、在後方、最近 <250 m）會把還沒到的照相點先記成通過，真的到時不提醒。全台 3,688 個來車方向試算 15 個（北宜 31.7K 兩向、32.2K、43.1K、46.7K 等）；2026-12-06 實車往宜蘭經過 32.2K 熱點整趟沒提醒。同日另一支手機約 20 秒沒定位，推算誤判通過（實際最近還有 280 m 以上），真的到時也沒提醒，是同一類。
   建議修法（未做）：記成通過時實際最近距離 >60 m 就不算真的到，之後照相點又在前方、比最遠時靠近 30 m 以上（或比最近時近 20 m）就重新提醒。試算（本機 `build\stage-fix7`，未進 repo）：漏報 14→0（每次加的定位誤差不同，與上面 15 差 1），旁邊不會經過的 7,706 段路提醒 2,843→2,872 次；沒定位時已通過、恢復後又報 21→46／37,408，還沒到就恢復卻漏報 42→6／13,096；12/5–6 五份實車紀錄多 7 次提醒，之後都騎到 4～29 m 內。
+- 還沒有可靠定位（沒有車速）就開始導航時，地圖有藍線、上方卻沒有下一步，要等第一筆可靠定位（2026-12-24 從 CI 截圖發現：模擬器的固定定位沒有車速；室內 Wi‑Fi 定位推測也會，實機未驗）。CI 的「開始導航」截圖因此看不到導航橫幅，橫幅由 gallery 看。
 - 規劃中拖圖暫停，路線算好後仍重新倒數；隧道備案不看 `axis`（只有軸向的隧道照相點 10 支，7 支屬區間）。
 - 和平西路／重慶南路口多功能科技執法（2026-10-01 啟用；闖紅燈、不停讓行人等，無超速）目前資料沒有（2026-12-22 版查過），要加須使用者同意並核座標。
 - `83881-32` redLight融合超速／50、原enforcesSpeed=true，類型衝突待核，非新增加兩段。

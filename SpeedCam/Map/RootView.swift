@@ -412,18 +412,22 @@ struct RootView: View {
     }
 
     /// 地點階段停 3 秒後看路線；路線階段倒數 10 秒後開始導航。
+    /// `-previewHold place|route` 停在那個階段（CI 截圖用，拍照指令可能晚十幾秒）。
     private func runPreviewTimer() async {
+        let hold = UserDefaults.standard.string(forKey: "previewHold")
         previewPaused = moreMenu != nil
         previewCountdown = nil
         guard !previewPaused, let p = model.preview else { return }
         switch p.stage {
         case .place:
+            guard hold != "place" else { return }
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             guard !Task.isCancelled, !previewPaused, model.preview?.key == p.key else { return }
             model.showRoutePreview()
         case .route:
             for remaining in stride(from: 10, through: 1, by: -1) {
                 previewCountdown = remaining
+                guard hold != "route" else { return }
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 if Task.isCancelled || model.preview?.key != p.key { return }
                 if previewPaused {

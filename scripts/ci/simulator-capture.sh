@@ -35,12 +35,8 @@ launch_app() {
   return 1
 }
 
-# 展示開車和導航預覽會一直往前走：等到有畫面後第幾秒再拍，不受啟動快慢和前一張拍多久影響。
-until_second() {
-  sleep "$(python3 "${LAUNCH_CHECK}" remaining "${LAUNCH_DIR}" "$1")"
-}
-
-# 先拍再查程序：機器忙時光查一次就要好幾秒，先查會拍到後面的時刻。拍完還是同一個程序，拍的當下就一定活著。
+# 先拍再查程序：拍完還是同一個程序，拍的當下就一定活著。這道指令自己可能晚十幾秒，
+# 所以會往前走的畫面（展示開車、導航預覽）要用 -demoStop、-previewHold 停住再拍，不能算秒數。
 shot() {
   xcrun simctl io "${UDID}" screenshot "${OUT}/$1.png"
   if [[ ! -s "${OUT}/$1.png" ]]; then
