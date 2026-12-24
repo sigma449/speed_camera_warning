@@ -45,10 +45,15 @@ enum CameraStore {
     }
 
     /// 展示用的行車軌跡：往北以 62 km/h 行駛（超過 50 的速限，示範超速警示），之後進入區間。
+    /// 離照相點約 220 m（預告）、70 m（近距）各停 10 秒，位置不動、車速照報：
+    /// 模擬器忙的時候截圖指令要好幾秒才開始，不停就會拍到別的距離，甚至已經開過照相點。
     static func demoTrack(startTime: Date) -> [VehicleFix] {
         let mps = SpeedUnit.mps(fromKmh: 62)
-        return (0...240).map { i in
-            let p = GeoMath.destination(from: demoOrigin, bearing: 0, distance: mps * Double(i))
+        var driven = Array(0...240)
+        driven.insert(contentsOf: repeatElement(31, count: 10), at: 32)
+        driven.insert(contentsOf: repeatElement(22, count: 10), at: 23)
+        return driven.enumerated().map { i, seconds in
+            let p = GeoMath.destination(from: demoOrigin, bearing: 0, distance: mps * Double(seconds))
             return VehicleFix(point: p, speedMps: mps, course: 0, horizontalAccuracy: 5,
                               timestamp: startTime.addingTimeInterval(Double(i)))
         }

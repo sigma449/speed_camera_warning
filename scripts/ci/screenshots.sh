@@ -169,17 +169,17 @@ fi
 
 if selected map; then
 # 2) 展示模式：假軌跡以 62 km/h 往北開，600 m 處有速限 50 的測速照相，1.2 km 處進入區間
-# 展示的車每秒約走 16 m：第 24 秒離照相點約 220 m（預告）、第 35 秒約 50 m（近距），約 72 秒進入區間
+# 展示的車離照相點 220 m、70 m 各停 10 秒（CameraStore.demoTrack），約在有畫面後 24～34、44～54 秒；約 95 秒進入區間
 launch_app -demo
-until_second 24
+until_second 27
 shot "02-demo-pre-alert"
-until_second 35
+until_second 47
 shot "03-demo-near-overspeed"
-until_second 95
+until_second 115
 shot "04-demo-section-countdown"
 
 launch_app -demo -speedPage
-until_second 24
+until_second 27
 shot "02b-demo-speed-page"
 
 # 3) 一般啟動（使用 App 內建的真實資料；預設會自動開始巡航）
@@ -271,7 +271,7 @@ shot "14-settings-language"
 
 # 7) 導航預覽：先看地點（有畫面後 1.2～4.2 秒）→ 路線預覽（倒數 10 秒）→ 開始導航（會開始巡航，所以放最後）
 launch_app -autoStartCruise NO -previewTo "25.0478,121.5170,台北車站"
-until_second 2.5
+until_second 2
 shot "15-preview-place"
 until_second 9
 shot "16-preview-route"
@@ -292,7 +292,7 @@ shot "20-preview-white"
 # 9) 舊系統的做法（-legacyUI：MKMapView、CLLocationManager、NavigationView、不要求避開高速）。
 # 在這裡看外觀和流程，真正的舊系統要靠實機。
 launch_app -legacyUI -demo
-until_second 24
+until_second 27
 shot "21-legacy-demo-camera"
 launch_app -legacyUI -autoStartCruise NO -mapCenter "24.905,121.695" -mapSpan 0.16
 sleep 20
