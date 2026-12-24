@@ -4,7 +4,10 @@ import json
 import os
 from pathlib import Path
 import re
+import struct
 import sys
+import time
+import zlib
 
 args = sys.argv[1:]
 state_path = Path(os.environ["FAKE_SIM_STATE"])
@@ -14,6 +17,13 @@ scenario = os.environ["FAKE_SIM_SCENARIO"]
 
 def save():
     state_path.write_text(json.dumps(state), encoding="utf-8")
+
+
+def picture(blank):
+    rows = b"".join(b"\0" + bytes(255 if blank else (x * 37 + y * 11) % 256 for x in range(12)) for y in range(24))
+    chunks = ((b"IHDR", struct.pack(">IIBBBBB", 4, 24, 8, 2, 0, 0, 0)), (b"IDAT", zlib.compress(rows)), (b"IEND", b""))
+    return b"\x89PNG\r\n\x1a\n" + b"".join(struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+                                           for kind, data in chunks)
 
 
 if args[:4] == ["simctl", "list", "devices", "available"]:
@@ -26,7 +36,14 @@ elif args[:2] == ["simctl", "create"]:
 elif args[:2] == ["simctl", "launch"]:
     state["round"] += 1
     state["launch"] = args
+    state["launches"] = state.get("launches", []) + [args]
     save()
+    marker = os.environ.get("SIMCTL_CHILD_SPEEDCAM_FIRST_SCREEN")
+    if marker and scenario != "never-ready" and (scenario != "late-once" or state["round"] > 1):
+        # 替身的 sleep 不會真的等，所以當作三秒前就有畫面
+        path = state_path.parent / "screenshots" / "launch" / Path(marker).name
+        path.write_text(str(1000 + state["round"]), encoding="utf-8")
+        os.utime(path, (time.time() - 3,) * 2)
     for arg in args:
         if arg.startswith("--stderr="):
             (state_path.parent / "screenshots" / Path(arg.split("=", 1)[1]).name).write_text("", encoding="utf-8")
@@ -89,4 +106,5 @@ elif "log" in args and "show" in args:
               f"style={argument('-routeLineStyle', 'current')} emphasis={argument('-mapEmphasis', 'current')} "
               f"legacy={legacy} source=demo map={argument('-mapStyle', 'roads')}")
 elif "screenshot" in args:
-    Path(args[-1]).write_bytes(b"fake-png")
+    broken = scenario == "broken-picture"
+    Path(args[-1]).write_bytes(b"fake-png" if broken else picture(scenario == "blank-once" and state["round"] == 1))

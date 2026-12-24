@@ -14,6 +14,7 @@ BUNDLE_ID="tw.speedcammap.app"
 OUT="screenshots"
 mkdir -p "${OUT}"
 source "$(dirname "${BASH_SOURCE[0]}")/simulator-checks.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/simulator-capture.sh"
 
 # 挑一台可用的 iPhone 模擬器（優先 iOS 26 以上）
 UDID=$(xcrun simctl list devices available -j | python3 -c '
@@ -50,26 +51,6 @@ xcrun simctl privacy "${UDID}" grant location "${BUNDLE_ID}" || true
 xcrun simctl privacy "${UDID}" grant location-always "${BUNDLE_ID}" || true
 xcrun simctl location "${UDID}" set 25.0300,121.5650 || true
 
-# 巡航中的 App 被結束後，iOS 會在背景把它重新叫起來（背景定位）；這時直接 launch 只會把背景那個帶到前景，
-# 啟動參數不會生效。所以：
-# - 每次啟動前先結束兩次（中間等一下，把背景重新叫起來的那個也結束）
-# - 不需要巡航的截圖加上「-autoStartCruise NO」，就不會再被背景叫起來
-launch_app() {
-  xcrun simctl terminate "${UDID}" "${BUNDLE_ID}" 2>/dev/null || true
-  sleep 2
-  xcrun simctl terminate "${UDID}" "${BUNDLE_ID}" 2>/dev/null || true
-  sleep 1
-  local result
-  # 地圖樣式預設「自動」會看時間切換深淺；截圖固定淺色才能互相比較（App 取第一個 -mapStyle，各步驟可另外指定）。
-  result=$(xcrun simctl launch --terminate-running-process "${UDID}" "${BUNDLE_ID}" "$@" -mapStyle roads)
-  echo "${result}"
-  APP_PID="${result##*: }"
-  if [[ ! "${APP_PID}" =~ ^[0-9]+$ ]]; then
-    echo "::error::無法取得 App PID"
-    return 1
-  fi
-}
-
 wait_for_ui() {
   local marker="$1"
   for ((attempt=0; attempt<60; attempt++)); do
@@ -94,18 +75,6 @@ wait_for_comparison() {
   if [[ -n "${5:-}" ]]; then marker+=" map=$5"; fi
   wait_for_ui "${marker}"
   sleep 6
-}
-
-shot() {
-  local status=0
-  assert_running "$1" || status=$?
-  xcrun simctl io "${UDID}" screenshot "${OUT}/$1.png"
-  if [[ ! -s "${OUT}/$1.png" ]]; then
-    echo "::error::截圖沒有產生：$1"
-    return 1
-  fi
-  echo "已截圖 $1"
-  return "${status}"
 }
 
 if selected smoke; then

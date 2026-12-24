@@ -14,6 +14,7 @@ BUNDLE_ID="tw.speedcammap.app"
 OUT="screenshots"
 mkdir -p "${OUT}"
 source "$(dirname "${BASH_SOURCE[0]}")/simulator-checks.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/simulator-capture.sh"
 
 UDID=$(xcrun simctl create "iPhone 7 iOS 15" com.apple.CoreSimulator.SimDeviceType.iPhone-7 com.apple.CoreSimulator.SimRuntime.iOS-15-5)
 echo "模擬器 ${UDID}"
@@ -25,22 +26,6 @@ echo "App 裝得上（含最低版本 iOS 26 的 Widget Extension）"
 xcrun simctl privacy "${UDID}" grant location "${BUNDLE_ID}" || true
 xcrun simctl privacy "${UDID}" grant location-always "${BUNDLE_ID}" || true
 xcrun simctl location "${UDID}" set 25.0300,121.5650 || true
-
-launch_app() {
-  xcrun simctl terminate "${UDID}" "${BUNDLE_ID}" 2>/dev/null || true
-  sleep 2
-  xcrun simctl terminate "${UDID}" "${BUNDLE_ID}" 2>/dev/null || true
-  sleep 1
-  local result
-  # 地圖樣式預設「自動」會看時間切換深淺；截圖固定淺色才能互相比較（App 取第一個 -mapStyle，各步驟可另外指定）。
-  result=$(xcrun simctl launch --terminate-running-process "${UDID}" "${BUNDLE_ID}" "$@" -mapStyle roads)
-  echo "${result}"
-  APP_PID="${result##*: }"
-  if [[ ! "${APP_PID}" =~ ^[0-9]+$ ]]; then
-    echo "::error::無法取得 App PID"
-    return 1
-  fi
-}
 
 wait_for_ui() {
   local marker="$1" output
@@ -60,18 +45,6 @@ wait_for_ui() {
   echo "::warning::未取得畫面狀態：${marker}；Apple 路線、搜尋或載入時間可能改變，仍繼續截圖"
   echo "${output}"
   return 0
-}
-
-shot() {
-  local status=0
-  assert_running "$1" || status=$?
-  xcrun simctl io "${UDID}" screenshot "${OUT}/$1.png"
-  if [[ ! -s "${OUT}/$1.png" ]]; then
-    echo "::error::截圖沒有產生：$1"
-    return 1
-  fi
-  echo "已截圖 $1"
-  return "${status}"
 }
 
 report_crashes() {

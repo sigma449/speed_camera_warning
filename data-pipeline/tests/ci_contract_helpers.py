@@ -44,7 +44,7 @@ def fake_simulator(tmp_path, scenario):
     tools, env = shell_workspace(tmp_path)
     fake = ROOT / "data-pipeline" / "tests" / "fixtures" / "ci" / "fake_simctl.py"
     executable = Path(sys.executable).as_posix()
-    tool(tools, "xcrun", f'exec "{executable}" "{fake.as_posix()}" "$@"')
+    tool(tools, "xcrun", f'exec "{executable}" -S "{fake.as_posix()}" "$@"')
     tool(tools, "find", "exit 0")
     env.update(FAKE_SIM_SCENARIO=scenario, FAKE_SIM_STATE=str(tmp_path / "sim-state.json"))
     return env

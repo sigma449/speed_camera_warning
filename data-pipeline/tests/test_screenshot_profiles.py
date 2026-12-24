@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from ci_contract_helpers import ROOT, bash, fake_simulator, shell_workspace
@@ -14,7 +16,7 @@ from ci_contract_helpers import ROOT, bash, fake_simulator, shell_workspace
 def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile):
     environment = fake_simulator(tmp_path, "good")
     result = bash(f"scripts/ci/{entry}", "Fake.app", profile, cwd=tmp_path, env=environment,
-                  timeout=180 if profile == "full" else 60)
+                  timeout=300 if profile == "full" else 60)
     images = list((tmp_path / "screenshots").glob("*.png"))
     assert result.returncode == (64 if profile == "invalid" else 0), result.stdout + result.stderr
     assert "未取得畫面狀態" not in result.stdout, result.stdout
@@ -28,6 +30,12 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
     elif profile == "full":
         # 提醒距離上下限（2026-12-23）：一般與放大字各一張
         assert len(images) == (141 if ios15 else 186)
+        checked = (tmp_path / "screenshots" / "launch" / "times.csv").read_text(encoding="utf-8").splitlines()[1:]
+        launches = json.loads((tmp_path / "sim-state.json").read_text())["launches"]
+        if not ios15:  # iOS 26 的搜尋壓測自己啟動 App，另有完成檢查
+            launches = [arguments for arguments in launches if "-typeSearch" not in arguments]
+        assert len(checked) == len(launches), "每次啟動的第一張都要確認 App 有畫面"
+        assert all(line.endswith(",") for line in checked), "正常啟動不能重拍"
         assert (tmp_path / "screenshots" / demo_speed).exists()
         assert not any(path.name.startswith(("35-", "36-", "37-", "38-", "ios15-14-", "ios15-16-")) for path in images)
         prefix = "ios15-17-user-camera" if entry == "ios15-run.sh" else "47-user-camera"
