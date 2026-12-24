@@ -40,18 +40,17 @@ until_second() {
   sleep "$(python3 "${LAUNCH_CHECK}" remaining "${LAUNCH_DIR}" "$1")"
 }
 
+# 先拍再查程序：機器忙時光查一次就要好幾秒，先查會拍到後面的時刻。拍完還是同一個程序，拍的當下就一定活著。
 shot() {
-  local status=0
-  assert_running "$1" || status=$?
   xcrun simctl io "${UDID}" screenshot "${OUT}/$1.png"
   if [[ ! -s "${OUT}/$1.png" ]]; then
     echo "::error::截圖沒有產生：$1"
     return 1
   fi
+  assert_running "$1" || return 1
   if ! python3 "${LAUNCH_CHECK}" picture "${OUT}/$1.png"; then
     echo "::error::「$1」整片空白，或無法判定"
     return 1
   fi
   echo "已截圖 $1"
-  return "${status}"
 }

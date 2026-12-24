@@ -48,8 +48,6 @@ elif args[:2] == ["simctl", "launch"]:
         if arg.startswith("--stderr="):
             (state_path.parent / "screenshots" / Path(arg.split("=", 1)[1]).name).write_text("", encoding="utf-8")
     print(f"tw.speedcammap.app: {1000 + state['round']}")
-elif "bootout" in args:
-    pass
 elif "launchctl" in args:
     state["queries"] += 1
     save()
@@ -57,7 +55,8 @@ elif "launchctl" in args:
         print("simctl 無法查詢 launchctl", file=sys.stderr)
         sys.exit(70)
     pid = 1000 + state["round"] + (1 if scenario == "replaced" else 0)
-    if scenario != "dies" and not (scenario == "query-then-dies" and state.get("completedQuery")):
+    if scenario != "dies" and not (scenario == "query-then-dies" and state.get("completedQuery")) \
+            and state.get("diedInRound") != state["round"]:
         print(f"{pid}\t0\tUIKitApplication:tw.speedcammap.app[test]")
 elif "log" in args and "show" in args:
     predicate = args[args.index("--predicate") + 1] if "--predicate" in args else ""
@@ -108,5 +107,8 @@ elif "log" in args and "show" in args:
               f"style={argument('-routeLineStyle', 'current')} emphasis={argument('-mapEmphasis', 'current')} "
               f"legacy={legacy} source=demo map={argument('-mapStyle', 'roads')}")
 elif "screenshot" in args:
+    if scenario == "dies-at-shot":
+        state["diedInRound"] = state["round"]
+        save()
     broken = scenario == "broken-picture"
     Path(args[-1]).write_bytes(b"fake-png" if broken else picture(scenario == "blank-once" and state["round"] == 1))

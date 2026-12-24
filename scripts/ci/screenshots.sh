@@ -45,10 +45,6 @@ printf '%s\n' "${UDID}" > "${OUT}/simulator-udid.txt"
 
 xcrun simctl boot "${UDID}" || true
 xcrun simctl bootstatus "${UDID}" -b
-# 雲端 Mac 是虛擬機，iOS 26 模擬器的推播服務拿不到裝置憑證，每秒重試約 12 次、一直寫錯誤紀錄，
-# 連同兩個 diagnosticd 長期佔掉大半個核心（iOS 15 沒有）。App 不用推播，開機後就停掉它。
-xcrun simctl spawn "${UDID}" launchctl bootout system/com.apple.apsd ||
-  echo "::warning::無法停掉模擬器的推播服務，截圖會比較慢"
 xcrun simctl status_bar "${UDID}" override --time "9:41" --batteryState charged --batteryLevel 100 || true
 xcrun simctl install "${UDID}" "${APP_PATH}"
 xcrun simctl privacy "${UDID}" grant location "${BUNDLE_ID}" || true
@@ -173,17 +169,17 @@ fi
 
 if selected map; then
 # 2) 展示模式：假軌跡以 62 km/h 往北開，600 m 處有速限 50 的測速照相，1.2 km 處進入區間
-# 每秒走 17 m：第 21 秒約離 250 m、第 32 秒約離 60 m，約 72 秒進入區間
+# 展示的車每秒約走 16 m：第 24 秒離照相點約 220 m（預告）、第 35 秒約 50 m（近距），約 72 秒進入區間
 launch_app -demo
-until_second 20
+until_second 24
 shot "02-demo-pre-alert"
-until_second 31
+until_second 35
 shot "03-demo-near-overspeed"
 until_second 95
 shot "04-demo-section-countdown"
 
 launch_app -demo -speedPage
-until_second 20
+until_second 24
 shot "02b-demo-speed-page"
 
 # 3) 一般啟動（使用 App 內建的真實資料；預設會自動開始巡航）
@@ -296,7 +292,7 @@ shot "20-preview-white"
 # 9) 舊系統的做法（-legacyUI：MKMapView、CLLocationManager、NavigationView、不要求避開高速）。
 # 在這裡看外觀和流程，真正的舊系統要靠實機。
 launch_app -legacyUI -demo
-sleep 25
+until_second 24
 shot "21-legacy-demo-camera"
 launch_app -legacyUI -autoStartCruise NO -mapCenter "24.905,121.695" -mapSpan 0.16
 sleep 20

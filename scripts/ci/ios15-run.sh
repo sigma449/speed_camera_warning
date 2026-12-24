@@ -83,17 +83,16 @@ fi
 if selected map; then
 # 2) 展示模式：假軌跡以 62 km/h 往北開，會碰到照相點提醒、超速、區間倒數
 launch_app -demo
-until_second 20
-assert_running "展示模式（接近照相點）"
+until_second 24
 shot "ios15-02-demo-camera"
-until_second 31
+until_second 35
 shot "ios15-03-demo-near"
 until_second 95
 assert_running "展示模式（區間倒數）"
 shot "ios15-04-demo-section"
 
 launch_app -demo -speedPage
-until_second 20
+until_second 24
 shot "ios15-02b-demo-speed-page"
 fi
 
@@ -133,7 +132,6 @@ launch_app -autoStartCruise NO -previewTo "25.0478,121.5170,台北車站"
 until_second 2.5
 shot "ios15-09-preview-place"
 until_second 9
-assert_running "導航預覽"
 shot "ios15-10-preview-route"
 until_second 24
 assert_running "開始導航"

@@ -145,6 +145,7 @@ def test_slow_launch_is_repeated_with_the_same_arguments_before_any_picture(tmp_
 
 @pytest.mark.parametrize("scenario,launched,reason", [
     ("never-ready", 3, "啟動三次都沒有及時出現畫面"),
+    ("dies-at-shot", 1, "已停止或被替換"),
     ("blank-once", 1, "整片空白"),
     ("broken-picture", 1, "整片空白，或無法判定")])
 def test_run_fails_without_a_confirmed_picture(tmp_path, scenario, launched, reason):
