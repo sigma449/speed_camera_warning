@@ -1085,6 +1085,8 @@ final class AppModel: ObservableObject {
         routeProgress = nil
         destinationName = nil
         destinationCoordinate = nil
+        // 停著時 iOS 會暫停定位更新：不能等下一筆定位，才收掉鎖定畫面上的下一步
+        if isCruising { activity.update(activityState(), alert: nil) }
         if !silently { announcer.speak("導航結束") }
     }
 

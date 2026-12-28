@@ -116,7 +116,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - **高架／平面標示**：地址 `level`：「高架」→elevated，「高架下／平面」→surface，高架相機 350 m 內未標者→surface；語音「高架測速照相／平面測速照相」、橫幅／詳情標籤。CMAltimeter 高度變化排除另一層留待之後。
 - **導航走在高架上略過平面非測速（2026-11-22，使用者建國高架實測）**：Core `GradeSeparatedRoute` 要 Apple 指示「上…高架／快速道路／高速公路／國道」（排除「朝上」、跨子句），或前段已在上面且這次不是下／出口／匝道／轉彎，**且**該步路形疊在 `road_lines.json` 國道＋名稱含高架／快速道路的主線（不含快速公路）；沿路 40 m 內的 `tech`／`redLight`／`noise` 非測速、未標高架、地址無「高架」者，在該段由 `CameraAlertEngine.suppressedCameraIDs` 略過，追蹤中直接放掉、不記冷卻。偏離路線／英文指示／巡航不略過；測速類（含平面測速）、移動熱點照舊。資料端：一邊明寫高架、另一邊是無「高架」實際地址的官方設備不合併（135957 建國／市民高架兩支、基隆東岸高架與下方路口分開）。
 - **導航前先預覽**：選目的地→地點約 3 秒（或點）→整線預覽→開始導航或 10 秒自動開始；拖圖或打開「更多」暫停倒數，可取消（`AppModel.NavigationPreview`／`NavigationPreviewCard`）。預覽不畫相機、照畫區間。
-  **開始導航就先顯示第一個轉彎（2026-12-28 使用者同意）**：不等可靠定位。Core `RouteProgressTracker.initialProgress`（和重新規劃共用）：10 秒內的可靠定位算現在的位置，沒有或太舊就算在路線起點；手機與 Live Activity 都顯示，距離等可靠定位才變，語音不變。
+  **開始導航就先顯示第一個轉彎（2026-12-28 使用者同意）**：不等可靠定位。Core `RouteProgressTracker.initialProgress`（和重新規劃共用）：10 秒內的可靠定位算現在的位置，沒有或太舊就算在路線起點；手機與 Live Activity 都顯示，距離等可靠定位才變，語音不變。停著時 iOS 會暫停定位更新（12/5 實車紀錄最長 34 分鐘沒有新定位），所以開始和結束導航都要自己更新一次 Live Activity，不能等下一筆定位。
 - **搜尋與導航語言**／**地圖與搜尋的語言**：設定最上「跟隨iPhone／繁體中文／English」，按「立即重新開啟 App」回主畫面結束後再點圖示。MapKit無指定API，寫App的 `AppleLanguages`、重開生效，地址地區另設 `AppleLocale`；CI已核zh-Hant-TW路名／候選中文，zh-Hant／en lproj皆名「測速地圖」，不改整支英文iPhone。
 
 ## UI 設計原則（按鈕、提醒文字、橫幅）
