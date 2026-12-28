@@ -418,6 +418,14 @@ func logReplay(camera: CameraAlertResult?, section: SectionResult?, stamp: Strin
         }
         replayRecord(key, leg: leg, second: second, point: point, fields: fields)
     }
+    for skip in camera?.skipped ?? [] {
+        print(stamp + String(format: "不在目前走的路上，不提醒（%.0f m）：", skip.distance) + skip.camera.address)
+        replayRecord("camera_skipped", leg: leg, second: second, point: point, fields: [
+            "id": skip.camera.id, "address": skip.camera.address, "distance": skip.distance,
+            "reason": skip.reason.rawValue, "cameraLat": skip.camera.lat, "cameraLon": skip.camera.lon,
+            "near": settings.thresholds(speedLimit: skip.camera.speedLimit, currentSpeedKmh: speedKmh).near,
+        ])
+    }
     for speech in speeches {
         print(stamp + "照相語音候選：" + speech.text)
     }
@@ -507,7 +515,8 @@ extension CameraAlertEvent {
 /// 沿著 Apple 規劃的路線模擬開一次，把 App 的核心程式會發出的提醒，連同當時的位置印出來。
 /// 同時檢查每個轉彎：開到動作點之前，畫面顯示的是不是這個動作。
 func runReplay(legs: [ReplayLeg], databasePath: String, rules: RouteRules?,
-               resolver: RoadInstructionResolver, hints: [RouteHint], output: FileHandle) async -> Int32 {
+               resolver: RoadInstructionResolver, hints: [RouteHint], cameraRoads: CameraRoads,
+               output: FileHandle) async -> Int32 {
     guard let data = try? Data(contentsOf: URL(fileURLWithPath: databasePath)),
           let db = try? CameraDatabase.decode(from: data) else {
         print("讀不了 \(databasePath)")
@@ -666,8 +675,12 @@ func runReplay(legs: [ReplayLeg], databasePath: String, rules: RouteRules?,
         let nav = RouteProgressTracker(polyline: polyline, steps: stepInfos)
         var settings = AlertSettings()
         if let mode = leg.vehicleMode { settings.vehicleMode = mode }
-        let engine = CameraAlertEngine(index: SpatialIndex(cameras: db.cameras), settings: settings)
+        let cameraIndex = SpatialIndex(cameras: db.cameras)
+        let engine = CameraAlertEngine(index: cameraIndex, settings: settings)
         engine.sections = db.sections
+        engine.freeways = rules?.freeways ?? RoadMatcher(lines: [])
+        engine.freewayCameraIDs = cameraRoads.freeways
+        let cameraFilter = RouteCameraFilter(polyline: polyline, cameras: cameraIndex, roads: cameraRoads)
         let sections = SectionSpeedTracker(sections: db.sections, settings: settings)
         replayRecord("case_start", leg: leg.name, second: 0, point: polyline[0], fields: [
             "sectionBeepInterval": settings.sectionOverspeedBeepInterval,
@@ -757,8 +770,11 @@ func runReplay(legs: [ReplayLeg], databasePath: String, rules: RouteRules?,
                 continue
             }
 
+            // 和 App 一樣：確定正沿著路線走，才略過別條路上的照相點。回程沒有導航，全部照常提醒。
+            engine.route = nil
             if !returning {
                 let navResult = nav.process(fix)
+                if navResult.progress?.isFollowing == true { engine.route = cameraFilter }
                 if let progress = navResult.progress {
                     navFrames.append(ReplayNavFrame(along: position, second: second, progress: progress))
                     if let hintID = progress.hintID, !progress.isOffRoute,
@@ -841,11 +857,11 @@ func runReplay(legs: [ReplayLeg], databasePath: String, rules: RouteRules?,
 
 func run() async -> Int32 {
     guard CommandLine.arguments.count >= 4 else {
-        print("用法：RouteProbe <compare|plan|replay> <路線清單.json> <結果檔.jsonl> [road_lines.json] [cameras.json] [route_hints.json]")
+        print("用法：RouteProbe <compare|plan|replay> <路線清單.json> <結果檔.jsonl> [road_lines.json] [cameras.json] [route_hints.json] [camera_roads.json]")
         return 64
     }
     if CommandLine.arguments[1] == "replay" {
-        guard CommandLine.arguments.count >= 7,
+        guard CommandLine.arguments.count >= 8,
               let data = try? Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])),
               let legs = try? JSONDecoder().decode([ReplayLeg].self, from: data) else {
             print("讀不了路線清單或沒有指定 cameras.json")
@@ -865,8 +881,14 @@ func run() async -> Int32 {
             print("讀不了 route_hints.json：\(error)")
             return 66
         }
+        guard let cameraRoadData = try? Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[7])),
+              let cameraRoads = try? JSONDecoder().decode(CameraRoads.self, from: cameraRoadData) else {
+            print("讀不了 camera_roads.json")
+            return 66
+        }
         return await runReplay(legs: legs, databasePath: CommandLine.arguments[5], rules: RouteRules(data: lines),
-            resolver: RoadInstructionResolver(freeways: lines.freeways, namedRoads: lines.namedRoads), hints: hints, output: output)
+            resolver: RoadInstructionResolver(freeways: lines.freeways, namedRoads: lines.namedRoads), hints: hints,
+            cameraRoads: cameraRoads, output: output)
     }
     let cases: [ProbeCase]
     do {

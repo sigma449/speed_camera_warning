@@ -39,6 +39,8 @@ public struct RouteProgress: Equatable, Sendable {
     public var distanceFromRoute: Double
     /// 已經判定偏離路線：下一步的指示不再正確，畫面改顯示重新規劃中。
     public var isOffRoute: Bool
+    /// 確定正沿著路線走：離路線很近，而且行進方向和這附近的路線相符（停著時沿用上一次）。
+    public var isFollowing = false
     public var shortInstruction: String?
     public var hintID: String?
 
@@ -79,6 +81,8 @@ public final class RouteProgressTracker {
     public var wrongWayAngle: Double = 50
     /// 低於這個車速（km/h）時 GPS 方向不可靠，不用方向判斷。
     public var wrongWayMinimumSpeed: Double = 15
+    /// 前後各這麼遠的路線只要有一段方向相符，就算沿著路線走：轉彎時車頭朝著兩條路中間。
+    public var followWindow: Double = 40
     /// 還沒回到路線上時，每隔多久再要求重新規劃一次（上一次可能失敗，或新路線又走錯）。
     public var offRouteRepeatInterval: TimeInterval = 15
     /// 距離終點多近算抵達（公尺）。
@@ -99,6 +103,7 @@ public final class RouteProgressTracker {
     /// 每一步「結束時」在路線上的累積距離（已依折線總長等比例修正）。
     private let stepEnds: [Double]
     private var lastSegment = 0
+    private var isFollowing = false
     private var offRouteSince: Date?
     private var lastOffRouteEvent: Date?
     private var announced: [Int: Set<Int>] = [:]   // stepIndex -> 已播過的門檻（-1 代表「現在」）
@@ -136,7 +141,9 @@ public final class RouteProgressTracker {
         let (segment, projection) = locate(fix.point)
         lastSegment = segment
         let isOffRoute = updateOffRoute(fix: fix, segment: segment, distance: projection.distance, events: &events)
-        let progress = makeProgress(segment: segment, projection: projection, isOffRoute: isOffRoute)
+        var progress = makeProgress(segment: segment, projection: projection, isOffRoute: isOffRoute)
+        updateFollowing(fix: fix, segment: segment, projection: projection, isOffRoute: isOffRoute)
+        progress.isFollowing = isFollowing
 
         // 路邊建物容許數十公尺誤差，但不能把遠處投影到終點當成抵達。
         let endpointRadius = max(arrivalDistance, offRouteDistance)
@@ -190,6 +197,24 @@ public final class RouteProgressTracker {
                              isOffRoute: isOffRoute,
                              shortInstruction: steps.isEmpty ? nil : steps[nextIndex].shortInstruction,
                              hintID: steps.isEmpty ? nil : steps[nextIndex].hintID)
+    }
+
+    /// 離開路線幾十公尺或轉到別的方向就馬上不算，不用等到判定偏離路線。
+    private func updateFollowing(fix: VehicleFix, segment: Int, projection: GeoMath.SegmentProjection, isOffRoute: Bool) {
+        guard !isOffRoute, projection.distance <= RouteCameraFilter.followDistance, fix.horizontalAccuracy <= 30 else {
+            isFollowing = false
+            return
+        }
+        guard let course = fix.course, course >= 0, fix.speedKmh >= wrongWayMinimumSpeed else { return }
+        let along = cumulative[segment] + projection.t * (cumulative[segment + 1] - cumulative[segment])
+        var first = segment, last = segment
+        while first > 0 && cumulative[first] > along - followWindow { first -= 1 }
+        while last < polyline.count - 2 && cumulative[last + 1] < along + followWindow { last += 1 }
+        isFollowing = (first...last).contains { i in
+            // 太短的一段算不準方向
+            cumulative[i + 1] - cumulative[i] >= 1
+                && GeoMath.angleDifference(course, GeoMath.bearing(from: polyline[i], to: polyline[i + 1])) < wrongWayAngle
+        }
     }
 
     /// 回傳目前是不是已經判定偏離路線。

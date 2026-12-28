@@ -46,6 +46,22 @@ public struct CameraTarget: Equatable, Sendable {
 public struct CameraAlertResult: Equatable, Sendable {
     public var events: [CameraAlertEvent]
     public var target: CameraTarget?
+    /// 這筆定位略過的照相點，每次接近只列一次。App 寫進行車紀錄，方便核對有沒有略過不該略過的。
+    public var skipped: [SkippedCamera] = []
+}
+
+/// 已經近到會預告，但確定不在目前走的路上，所以沒有提醒的照相點。
+public struct SkippedCamera: Equatable, Sendable {
+    public enum Reason: String, Sendable {
+        /// 離導航路線很遠
+        case route
+        /// 機車不能上的國道
+        case freeway
+    }
+
+    public var camera: Camera
+    public var distance: Double
+    public var reason: Reason
 }
 
 /// 測速照相提醒引擎：
@@ -59,6 +75,12 @@ public final class CameraAlertEngine {
     /// 暫時不提醒的照相點（導航走在高架上時，正下方平面路口的非測速照相，見 `GradeSeparatedRoute`）。
     /// 追蹤中的會直接放掉、不記通過冷卻；離開高架後仍在前方就照常提醒。
     public var suppressedCameraIDs: Set<String> = []
+    /// 導航路線。只在確定正沿著路線走時設定（`RouteProgress.isFollowing`），其他時候是 nil，所有照相點照常提醒。
+    public var route: RouteCameraFilter?
+    /// 國道主線。機車而且確定沒有走在國道上，就不提醒國道的照相點；沒有線形資料時照常提醒。
+    public var freeways = RoadMatcher(lines: [])
+    /// 國道上的照相點（`CameraRoads.freeways`）。
+    public var freewayCameraIDs: Set<String> = []
     /// 區間清單：區間測速的照相機會套用附近區間（起點或終點 500 m 內）的個別容許值。
     public var sections: [SpeedSection] = [] {
         didSet { coveredBySection.removeAll() }
@@ -91,6 +113,8 @@ public final class CameraAlertEngine {
         var distance: Double
         /// 這段沒有定位時推算過：定位回來時如果已經在後面，就算通過。
         var estimated = false
+        /// 確定在別條路上而沒有提醒，已經列過一次。
+        var skipped = false
     }
 
     private struct Cooldown {
@@ -103,6 +127,8 @@ public final class CameraAlertEngine {
     private var tracked: [String: Tracked] = [:]
     private var cooldown: [String: Cooldown] = [:]
     private var lastCourse: Double?
+    /// 機車，而且確定沒有走在國道上。
+    private var isOffFreeway = false
     private var isOverspeed = false
     private var overspeedCameraID: String?
     private var lastBeep: Date?
@@ -157,6 +183,7 @@ public final class CameraAlertEngine {
         lastBeep = nil
         lastFix = nil
         searchedWithoutFix = nil
+        isOffFreeway = false
     }
 
     /// 目前採用的行進方向（低速時沿用上一次的有效方向）。
@@ -165,6 +192,7 @@ public final class CameraAlertEngine {
     public func process(_ fix: VehicleFix) -> CameraAlertResult {
         var events: [CameraAlertEvent] = []
         lastFix = fix
+        updateFreewayPresence(fix)
 
         if let course = fix.course, course >= 0, fix.speedKmh >= settings.minimumSpeedForCourse {
             lastCourse = GeoMath.normalize(course)
@@ -178,10 +206,21 @@ public final class CameraAlertEngine {
         updateTracked(fix: fix, heading: heading, events: &events)
         addNewCandidates(fix: fix, heading: heading)
 
+        var skipped: [SkippedCamera] = []
+        var candidates: [(key: String, distance: Double)] = []
+        for (key, t) in tracked {
+            guard isRelevant(t.camera, distance: t.distance, from: fix.point, heading: heading, isTracked: true) else { continue }
+            guard let reason = elsewhere(t.camera) else {
+                candidates.append((key, t.distance))
+                continue
+            }
+            let pre = settings.thresholds(speedLimit: t.camera.speedLimit, currentSpeedKmh: fix.speedKmh).pre
+            if !t.skipped, t.distance <= pre {
+                tracked[key]?.skipped = true
+                skipped.append(SkippedCamera(camera: t.camera, distance: t.distance, reason: reason))
+            }
+        }
         // 單次提醒不能擋住已進入預告範圍的兩段提醒目標。
-        let candidates = tracked
-            .filter { isRelevant($0.value.camera, distance: $0.value.distance, from: fix.point, heading: heading, isTracked: true) }
-            .map { (key: $0.key, distance: $0.value.distance) }
         let targetKey = preferredTarget(candidates, speedKmh: fix.speedKmh)
 
         var target: CameraTarget?
@@ -196,7 +235,7 @@ public final class CameraAlertEngine {
             events.append(.overspeedEnded)
         }
 
-        return CameraAlertResult(events: events, target: target)
+        return CameraAlertResult(events: events, target: target, skipped: skipped)
     }
 
     /// 沒有新定位時（隧道、訊號差）由 App 每秒呼叫。定位正常時回傳 nil。
@@ -223,6 +262,7 @@ public final class CameraAlertEngine {
                 tracked[key] = nil
                 continue
             }
+            guard elsewhere(t.camera) == nil else { continue }
             let fromLast = GeoMath.distance(last.point, t.camera.point)
             if t.camera.type == .mobile, fromLast < 30,
                !isRelevant(t.camera, distance: fromLast, from: last.point, heading: heading, isTracked: true) {
@@ -370,6 +410,8 @@ public final class CameraAlertEngine {
 
             if behindAndClose || movingAwayAfterClose || passedWithoutFix {
                 tracked[key] = nil
+                // 在別條路上的不算通過：之後真的轉過去，還是要提醒。
+                guard elsewhere(t.camera) == nil else { continue }
                 cooldown[key] = Cooldown(point: t.camera.point, time: fix.timestamp,
                                          turnBack: turnBackDetector(for: t.camera))
                 if t.camera.type != .mobile || t.phase >= .pre {
@@ -396,6 +438,25 @@ public final class CameraAlertEngine {
             guard isRelevant(cam, distance: d, from: fix.point, heading: heading, isTracked: false) else { continue }
             tracked[cam.id] = Tracked(camera: cam, phase: .approaching, minDistance: d, distance: d)
         }
+    }
+
+    /// 機車不能上國道；但也可能開車時忘了切換車種，所以真的貼著國道走就照常提醒。停著時沿用上一次的結果。
+    private func updateFreewayPresence(_ fix: VehicleFix) {
+        guard settings.vehicleMode.isMotorcycle, fix.horizontalAccuracy <= 40 else {
+            isOffFreeway = false
+            return
+        }
+        guard let course = fix.course, course >= 0, fix.speedKmh >= settings.minimumSpeedForCourse else { return }
+        isOffFreeway = freeways.isAway(from: fix.point, course: course, distance: 50 + max(0, fix.horizontalAccuracy))
+    }
+
+    /// 確定不在目前走的路上的理由；nil 是不能確定，照常提醒。這種照相點照樣追蹤，只是不當成提醒目標，
+    /// 所以一不能確定就馬上接著提醒，也不會因為判斷來回變動而重複預告。
+    private func elsewhere(_ camera: Camera) -> SkippedCamera.Reason? {
+        if isOffFreeway, settings.vehicleMode.isMotorcycle, freewayCameraIDs.contains(camera.id) { return .freeway }
+        guard let route, let fix = lastFix else { return nil }
+        let near = settings.thresholds(speedLimit: camera.speedLimit, currentSpeedKmh: fix.speedKmh).near
+        return route.isElsewhere(camera, from: fix.point, nearDistance: near) ? .route : nil
     }
 
     /// 類型有開啟、不是純停車科技執法、也沒有被暫時略過。

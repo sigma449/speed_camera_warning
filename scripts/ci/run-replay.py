@@ -21,6 +21,31 @@ SECTION_CASES_1107 = {
 }
 
 
+def skipped_errors(rows):
+    """略過提醒的照相點，離 Apple 路線都要比近距提醒距離遠。"""
+    errors, points = [], defaultdict(list)
+    for row in rows:
+        if row["event"] == "route_geometry_part":
+            points[row["case"]] += row["points"]
+    for row in rows:
+        if row["event"] != "camera_skipped" or row.get("reason") != "route":
+            continue
+        lat, lon, route = row["cameraLat"], row["cameraLon"], points[row["case"]]
+        kx, best = 111_320 * math.cos(math.radians(lat)), math.inf
+        for a, b in zip(route, route[1:]):
+            x, y, dx, dy = (a[1] - lon) * kx, (a[0] - lat) * 111_195, (b[1] - a[1]) * kx, (b[0] - a[0]) * 111_195
+            length = dx * dx + dy * dy
+            t = max(0, min(1, -(x * dx + y * dy) / length)) if length else 0
+            best = min(best, math.hypot(x + t * dx, y + t * dy))
+        if not best > row["near"] + 25:
+            errors.append(f"{row['case']} 略過了路線旁 {best:.0f} m 的照相點：{row.get('address')}")
+    return errors
+
+
+def replay_rows(text):
+    return [json.loads(line.split(MARKER, 1)[1]) for line in text.splitlines() if MARKER in line]
+
+
 def basic_checks(text, cases, suite):
     rows, errors = [], []
     for number, line in enumerate(text.splitlines(), 1):
@@ -88,6 +113,8 @@ def basic_checks(text, cases, suite):
             if tunnel != "雪山隧道":
                 require(any(r["event"] == "camera_near" and r.get("speeches") for r in alerts),
                         f"{name} 缺少隧道推算近距／語音")
+    if not errors:
+        errors += skipped_errors(rows)
     return errors
 
 
@@ -127,6 +154,10 @@ def main(argv=None):
             checker_text = checked.stdout + checked.stderr
             if checked.returncode:
                 errors.append("1108 嚴格檢查器拒絕本次回放")
+            else:
+                skipped = skipped_errors(replay_rows(text))
+                errors.extend(skipped)
+                checker_text += "".join(f"[失敗] {error}\n" for error in skipped)
         else:
             cases = json.loads(args.cases.read_text(encoding="utf-8"))
             errors.extend(basic_checks(text, cases, suite))

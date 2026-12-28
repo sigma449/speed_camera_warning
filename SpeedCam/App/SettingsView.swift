@@ -53,6 +53,7 @@ struct SettingsView: View {
                     } footer: {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("紅黃牌機車：避開國道和收費道路，可以走快速道路和市區高架。白牌機車：只走平面道路。機車路線仍是用汽車的路網規劃，不知道哪些路段禁行機車，請依現場標誌行駛。")
+                            Text("選機車時，不提醒國道上的照相點（國道3甲開放大型重機，照常提醒）；地圖上照樣顯示。")
                             if !LegacySupport.supportsRoutePreferences {
                                 Text("這支 iPhone 的 iOS 太舊，不能要求 Apple 避開高速或收費，機車路線幾乎都會跳提醒，也可能走到快速道路或高架，和 iOS 16 以上的手機不一樣。")
                             }

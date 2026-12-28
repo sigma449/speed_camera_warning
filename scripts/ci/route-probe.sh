@@ -49,7 +49,8 @@ defaults write -g AppleLocale -string zh_TW
 killall geod 2>/dev/null || true
 
 COMMAND=("${APP}/Contents/MacOS/RouteProbe" "${MODE}" "${CASES}" "${OUTPUT}" SpeedCam/Resources/road_lines.json
-  SpeedCam/Resources/cameras.json SpeedCam/Resources/route_hints.json -AppleLanguages '(zh-Hant-TW, en)' -AppleLocale zh_TW)
+  SpeedCam/Resources/cameras.json SpeedCam/Resources/route_hints.json SpeedCam/Resources/camera_roads.json
+  -AppleLanguages '(zh-Hant-TW, en)' -AppleLocale zh_TW)
 if [[ "${MODE}" == replay ]]; then
   python3 scripts/ci/run-replay.py --cases "${CASES}" --data-log "${DATA_BUILD_LOG:?必須提供同輪資料建置報告}" \
     --directory "${BUILD}" -- bash scripts/ci/exec-command.sh "${COMMAND[@]}"

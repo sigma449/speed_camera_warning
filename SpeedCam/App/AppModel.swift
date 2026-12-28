@@ -500,7 +500,8 @@ final class AppModel: ObservableObject {
             tripLogStartsOnNextRecord = false
             startTripLog()
         }
-        tripRecorder.record(fix: fix, time: time, sections: section?.events ?? [], cameras: camera?.events ?? [])
+        tripRecorder.record(fix: fix, time: time, sections: section?.events ?? [], cameras: camera?.events ?? [],
+                            skipped: camera?.skipped ?? [])
         resources.recordIfDue(to: tripRecorder, time: time,
                               context: .init(speedPageVisible: speedPageVisible, navigating: route != nil))
     }
@@ -581,6 +582,7 @@ final class AppModel: ObservableObject {
             break
         }
         isCruising = true
+        loadFreewaysIfNeeded()
         if tripLogEnabled { startTripLog() }
         UIApplication.shared.isIdleTimerDisabled = true
         alertEngine.reset()
@@ -1092,6 +1094,8 @@ final class AppModel: ObservableObject {
         lastRerouteAttempt = .distantPast
         guard navigation.isActive else { return }
         navigation.stop()
+        alertEngine.route = nil
+        alertEngine.suppressedCameraIDs = []
         route = nil
         routeProgress = nil
         destinationName = nil
@@ -1155,14 +1159,17 @@ final class AppModel: ObservableObject {
 
         // 隧道裡的基地台定位不能判斷照相點和區間，當作沒有定位，由 tick 依時間推算
         let sec = fix.isReliable ? sectionTracker.process(fix) : nil
-        // 導航走在高架上：正下方平面路口的非測速照相不提醒（用上一筆定位的進度，最多晚一秒）
-        alertEngine.suppressedCameraIDs = navigation.suppressedCameraIDs(for: routeProgress)
-        let cam = fix.isReliable ? alertEngine.process(fix) : nil
-        recordTrip(fix: fix, time: fix.timestamp, section: sec, camera: cam)
-        recordRide(fix)
         let modeMatches = navigationVehicleMode == settings.vehicleMode
         // 導航也一樣：誤差幾百公尺的定位會投影到後面的路段，提早念轉彎或誤判偏離；保留上一次的進度。
         let nav = modeMatches && fix.isReliable ? navigation.process(fix) : nil
+        if fix.isReliable {
+            // 走在高架上：正下方平面路口的非測速照相不提醒。確定沿著路線走：別條路上的照相點不提醒。
+            alertEngine.suppressedCameraIDs = navigation.suppressedCameraIDs(for: nav?.progress)
+            alertEngine.route = navigation.cameraFilter(for: nav?.progress)
+        }
+        let cam = fix.isReliable ? alertEngine.process(fix) : nil
+        recordTrip(fix: fix, time: fix.timestamp, section: sec, camera: cam)
+        recordRide(fix)
 
         if let cam { cameraTarget = cam.target }
         if let sec {
@@ -1366,6 +1373,7 @@ final class AppModel: ObservableObject {
         }
         applySettingsToComponents()
         if old.vehicleMode != settings.vehicleMode {
+            loadFreewaysIfNeeded()
             rideRecorder.change(vehicle: settings.vehicleMode)
             updateMotionRecording()
             if tripLogEnabled { tripRecorder.record(note: "vehicle \(settings.vehicleMode.rawValue)") }
@@ -1388,6 +1396,16 @@ final class AppModel: ObservableObject {
             settings.liveActivityEnabled ? activity.start(initial: activityState()) : activity.end()
         }
         refreshFixedCameraBeep()
+    }
+
+    /// 國道線形只有機車用得到：確定沒有走在國道上，才不提醒國道的照相點。載入完之前照常提醒。
+    private func loadFreewaysIfNeeded() {
+        guard settings.vehicleMode.isMotorcycle, alertEngine.freeways.isEmpty else { return }
+        Task {
+            let freeways = await RoadLineStore.loadFreeways()
+            alertEngine.freeways = freeways.lines
+            alertEngine.freewayCameraIDs = freeways.cameraIDs
+        }
     }
 
     private func applySettingsToComponents() {

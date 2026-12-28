@@ -212,8 +212,19 @@ public struct RoadMatcher: Sendable {
         return result
     }
 
-    /// 方向相近的線形中最近的距離；`maxDistance` 內都沒有就回傳 nil。
-    private func nearestOffset(_ p: GeoPoint, bearing: Double) -> Double? {
+    /// 確定沒有走在這些道路上：`distance` 公尺內（最多 95 m）沒有方向相近的線形。沒有線形資料就不能確定。
+    public func isAway(from point: GeoPoint, course: Double, distance: Double) -> Bool {
+        !isEmpty && nearestOffset(point, bearing: course, within: min(distance, 95)) == nil
+    }
+
+    /// 線形有沒有沿著這個方向經過這裡；反方向不算。
+    func passes(_ point: GeoPoint, course: Double) -> Bool {
+        nearestOffset(point, bearing: course, oneWay: true) != nil
+    }
+
+    /// 方向相近的線形中最近的距離；`within` 公尺內都沒有就回傳 nil。只看相鄰的格子，最遠約 100 m。
+    private func nearestOffset(_ p: GeoPoint, bearing: Double, within limit: Double = RoadMatcher.maxDistance,
+                               oneWay: Bool = false) -> Double? {
         let center = CellKey(p)
         var best: Double?
         for dy in -1...1 {
@@ -222,9 +233,9 @@ public struct RoadMatcher: Sendable {
                 for index in list {
                     let segment = segments[Int(index)]
                     let angle = GeoMath.angleDifference(bearing, segment.bearing)
-                    guard min(angle, 180 - angle) <= Self.maxAngle else { continue }
+                    guard (oneWay ? angle : min(angle, 180 - angle)) <= Self.maxAngle else { continue }
                     let distance = GeoMath.project(p, ontoSegment: segment.a, segment.b).distance
-                    if distance <= Self.maxDistance, best == nil || distance < best! {
+                    if distance <= limit, best == nil || distance < best! {
                         best = distance
                     }
                 }

@@ -101,7 +101,7 @@ def basic_records(suite):
 
 
 @pytest.mark.parametrize("suite", ["1107", "tunnels"])
-@pytest.mark.parametrize("fault", ["missing-event", "navigation", "truncated", "abort", "valid"])
+@pytest.mark.parametrize("fault", ["missing-event", "navigation", "truncated", "abort", "skipped-on-route", "valid"])
 def test_other_suites_use_their_own_contracts(tmp_path, suite, fault):
     rows = basic_records(suite)
     if fault == "missing-event":
@@ -112,5 +112,10 @@ def test_other_suites_use_their_own_contracts(tmp_path, suite, fault):
         rows.pop()
     elif fault == "abort":
         next(r for r in rows if r["event"] == "section_completed")["event"] = "section_aborted"
+    # 略過提醒的照相點：離路線 200 m 可以，離路線 100 m 不行
+    east = 121.001 if fault == "skipped-on-route" else 121.002
+    start = next(i for i, r in enumerate(rows) if r["event"] == "route_geometry_part")
+    rows.insert(start + 1, rows[start] | dict(event="camera_skipped", id="other", reason="route", address="別條路",
+                                              near=100, cameraLat=25.005, cameraLon=east))
     result = run_probe(tmp_path, suite, log_text(rows))
     assert (result.returncode == 0) == (fault == "valid"), result.stdout + result.stderr

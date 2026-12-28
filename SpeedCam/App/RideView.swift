@@ -201,7 +201,7 @@ struct RideDetailView: View {
             .font(.subheadline)
         case .failed(let message):
             leanTitle
-            Text("算不了：\(message)").font(.subheadline)
+            Text("算不出來：\(message)").font(.subheadline)
         case .done(let analysis):
             leanTitle
             if analysis.left == nil && analysis.right == nil {

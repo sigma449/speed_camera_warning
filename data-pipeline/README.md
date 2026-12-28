@@ -576,11 +576,24 @@ python -I -X utf8 build_expressway_network.py --pbf taiwan-latest.osm.pbf
 - 線形以 Douglas–Peucker 簡化 2 m（相接點一定保留），座標存 1e-5 度整數差值。2026-12-22 建置：X 11,302 條、道路 55,682 段、相接點 2,789 個、紅綠燈 5,308 個。
 - 判斷方法和 12/5–6 實車試算見本機的 `build\stage-elev\README.md`（未進 repo）；只在台北幾條快速道路核對過，其他地區未驗證。
 
+## 照相點所在的那條路
+
+`build_camera_roads.py` 從全台 OSM 檔案找出每支照相點在哪條路上，存下往前後各 800 m 的路形，產生 `SpeedCam/Resources/camera_roads.json`（約 330 KB）。App 用它判斷導航時哪些照相點確定不在路線那條路上，以及哪些在國道上（國道3甲除外）。
+
+```powershell
+python -I -X utf8 build_camera_roads.py --pbf taiwan-latest.osm.pbf --cameras 完整的cameras.json
+```
+
+- 照相點要離地址寫的那條路 50 m 內才收；路口寫到的每條路都要在 60 m 內。OSM 的點沒有地址，30 m 內的路都算。
+- 2026-12-28：3,612 支收了 3,004 支。沒收的是座標偏離、地址看不出路名、或兩個來源同地址但座標差超過 130 m，App 一律照常提醒。
+- 路走到底時接最直的那條，同名的優先；彎超過 45°（同名 75°）就停。
+- 用照相點 id 對應，不用每週重跑；新增的照相點在重跑之前照常提醒。
+
 ## 授權
 
 - 內政部警政署「測速執法設置點」，依[政府資料開放授權條款－第1版](https://data.gov.tw/license)使用，App 設定頁會顯示出處。
 - 國道警方資料集 13940、新北市政府資料集 126156，同依政府資料開放授權條款－第1版，建置產物的 `sources` 會附出處。
-- 道路線形：© OpenStreetMap 貢獻者，依 [ODbL](https://www.openstreetmap.org/copyright) 使用。`road_lines.json`、`expressway_network.json` 是衍生資料，同樣適用 ODbL，App 設定頁會顯示出處。
+- 道路線形：© OpenStreetMap 貢獻者，依 [ODbL](https://www.openstreetmap.org/copyright) 使用。`road_lines.json`、`expressway_network.json`、`camera_roads.json` 是衍生資料，同樣適用 ODbL，App 設定頁會顯示出處。
 - 人工提示的 OSM 衍生接續資料及測試 fixture 同依 ODbL；使用者提供的車道資訊與 OSM 標籤在各列分開註明，App 設定頁另列導航補充提示出處。
 - 地方官方資料依各資料集政府資料開放授權條款－第 1 版；新北移動表依官網開放宣告。逐檔出處、授權及 SHA-256 見 `snapshots\manifest.json`，版本替代限制見 `snapshots\README.md`。
 - OSM 測速設備快照與融合衍生 `cameras.json` 資料庫依 ODbL 1.0 分享；不改變原政府資料及程式碼授權。Build IPA 先提供 `SpeedCam-data`（完整機讀資料庫、來源、程式）再發布 `SpeedCam-ipa`。另行散布時須維持資料庫下載及 ODbL 告知，不能只有圖片／署名。

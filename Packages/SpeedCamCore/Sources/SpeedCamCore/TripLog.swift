@@ -71,6 +71,12 @@ public enum TripLog {
         return event(time, "camera", detail)
     }
 
+    /// 確定不在目前走的路上而沒有提醒的照相點：用來核對有沒有略過不該略過的。
+    public static func row(time: Date, skipped: SkippedCamera) -> String {
+        event(time, "camera", "skip id=\(skipped.camera.id) type=\(skipped.camera.type.rawValue)"
+            + " dist=\(number(skipped.distance, 0)) reason=\(skipped.reason.rawValue)")
+    }
+
     public static func row(time: Date, note: String) -> String { event(time, "note", note) }
 
     static func motionRow(at time: Date, _ detail: String) -> String { event(time, "motion", detail) }

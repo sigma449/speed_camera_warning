@@ -14,6 +14,9 @@ final class NavigationController {
     private var gradeSeparatedRoads = RoadMatcher(lines: [])
     /// 這條路線確定走在高架／快速道路／國道上的區段。
     private var gradeSeparated = GradeSeparatedRoute.none
+    private var cameraRoads = CameraRoads.none
+    /// 這條路線附近，哪些照相點確定在別條路上。
+    private var cameraFilter: RouteCameraFilter?
     private(set) var routeHintWarning: String?
 
     var isActive: Bool { route != nil }
@@ -57,6 +60,7 @@ final class NavigationController {
         var rules = RouteRules.noData
         instructionResolver = await RoadLineStore.loadInstructionResolver()
         gradeSeparatedRoads = await RoadLineStore.loadGradeSeparatedRoads()
+        cameraRoads = await RoadLineStore.loadCameraRoads()
         if mode != .car { rules = await RoadLineStore.loadRules() }
         try Task.checkCancellation()
         return try await RoutePlanner.plan(from: source ?? MKMapItem.forCurrentLocation(), to: destination,
@@ -83,6 +87,7 @@ final class NavigationController {
         // 用 Apple 原始步驟判斷上下高架；人工提示插入的步驟不影響沿路線距離。
         gradeSeparated = GradeSeparatedRoute(polyline: polyline, steps: original, roads: gradeSeparatedRoads,
                                              cameras: cameras)
+        cameraFilter = RouteCameraFilter(polyline: polyline, cameras: cameras, roads: cameraRoads)
         if !gradeSeparated.segments.isEmpty {
             let summary = gradeSeparated.segments.map {
                 "\(Int($0.start))–\(Int($0.end)) m 略過 \($0.cameraIDs.count) 支"
@@ -95,6 +100,11 @@ final class NavigationController {
     func suppressedCameraIDs(for progress: RouteProgress?) -> Set<String> {
         guard let progress, !progress.isOffRoute, let tracker else { return [] }
         return gradeSeparated.suppressedCameraIDs(along: tracker.totalDistance - progress.distanceRemaining)
+    }
+
+    /// 確定正沿著路線走時，用來略過不在路線上的照相點；不能確定（剛開始、離開路線、定位不準）時是 nil。
+    func cameraFilter(for progress: RouteProgress?) -> RouteCameraFilter? {
+        progress?.isFollowing == true ? cameraFilter : nil
     }
 
     /// 沿路線已經走了多遠（公尺）；沒有導航時是 nil。
@@ -112,6 +122,7 @@ final class NavigationController {
         destination = nil
         tracker = nil
         gradeSeparated = .none
+        cameraFilter = nil
         routeHintWarning = nil
     }
 

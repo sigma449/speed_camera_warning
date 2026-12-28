@@ -80,13 +80,15 @@ final class TripRecorder {
         }
     }
 
-    func record(fix: VehicleFix?, time: Date, sections: [SectionEvent], cameras: [CameraAlertEvent]) {
+    func record(fix: VehicleFix?, time: Date, sections: [SectionEvent], cameras: [CameraAlertEvent],
+                skipped: [SkippedCamera]) {
         queue.async {
             guard self.handle != nil else { return }
             let first = fix.map { TripLog.row(fix: $0) } ?? TripLog.row(time: time, note: "tick")
             self.writing {
                 for row in [first] + sections.map({ TripLog.row(time: time, section: $0) })
-                    + cameras.map({ TripLog.row(time: time, camera: $0) }) {
+                    + cameras.map({ TripLog.row(time: time, camera: $0) })
+                    + skipped.map({ TripLog.row(time: time, skipped: $0) }) {
                     self.buffer.append(row)
                     if self.buffer.count >= 20 { try self.writeBuffer() }
                 }
