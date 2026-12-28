@@ -54,7 +54,11 @@ final class RouteProgressTests: XCTestCase {
                                                     horizontalAccuracy: 5, timestamp: t0))
             XCTAssertEqual(result.events,
                            [.announce(stepIndex: 1, instruction: "右轉進入忠孝東路", distance: spoken)])
-            XCTAssertEqual(result.progress, preview)
+            // 只差在「確定正沿著路線走」：先顯示的進度還沒看過行進方向，不能確定，照相點照常提醒。
+            XCTAssertFalse(preview.isFollowing)
+            var expected = preview
+            expected.isFollowing = true
+            XCTAssertEqual(result.progress, expected)
         }
     }
 

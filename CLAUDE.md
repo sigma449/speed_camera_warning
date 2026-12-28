@@ -122,7 +122,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - **略過確定不在目前走的路上的照相點（2026-12-28 使用者：「如果你可以確定不是我目前走的路，可以改」）**：不能確定就照常提醒；略過的照樣畫在地圖上、照樣追蹤，但不當目標、不記通過冷卻，之後真的走那條路還是會提醒。
   **導航中**（`RouteCameraFilter`）要全部成立：正沿著路線走（`RouteProgress.isFollowing`：離路線 30 m 內、精度 ≤30 m、行向與前後 40 m 的路線差 <50°，停著沿用）；照相點座標核對過（`Resources/camera_roads.json`，約 83%，其餘照常提醒）；照相點那條路前後 800 m 和路線沒有同方向重疊（轉彎前直走會到的仍提醒）；離整條路線超過「近距提醒距離＋30 m」，所以臨時離開路線仍來得及近距提醒；離人 700 m 內。
   **機車模式**（巡航、導航都算）不提醒國道照相點，**國道3甲開放大型重機、照常提醒**；貼著國道同方向走（50 m＋定位誤差內，可能忘了切換車種）、精度 >40 m 或線形沒載入就照常提醒。汽車巡航不變。
-  行車紀錄 `camera` 列記 `skip id=… reason=route|freeway`，供實車核對；CI 回放和 App 用同一套並另外獨立核對距離。試算：7 份實車紀錄 203 次真的經過的提醒全部保留，32 次沒經過的少 17 次。`camera_roads.json` 用 `data-pipeline\build_camera_roads.py` 在本機手動重產（全台 OSM PBF），新照相點沒重產前只是照常提醒。
+  行車紀錄 `camera` 列記 `skip id=… reason=route|freeway`，供實車核對；CI 回放和 App 用同一套並另外獨立核對距離。試算：7 份實車紀錄 203 次真的經過的提醒全部保留，32 次沒經過的少 17 次（把騎過的軌跡當導航路線：導航規則 13 次，機車模式再 4 次國道的）。`camera_roads.json` 用 `data-pipeline\build_camera_roads.py` 在本機手動重產（全台 OSM PBF），新照相點沒重產前只是照常提醒。
 - **導航前先預覽**：選目的地→地點約 3 秒（或點）→整線預覽→開始導航或 10 秒自動開始；拖圖或打開「更多」暫停倒數，可取消（`AppModel.NavigationPreview`／`NavigationPreviewCard`）。預覽不畫相機、照畫區間。
   **開始導航就先顯示第一個轉彎（2026-12-28 使用者同意）**：不等可靠定位。Core `RouteProgressTracker.initialProgress`（和重新規劃共用）：10 秒內的可靠定位算現在的位置，沒有或太舊就算在路線起點；手機與 Live Activity 都顯示，距離等可靠定位才變，語音不變。停著時 iOS 會暫停定位更新（12/5 實車紀錄最長 34 分鐘沒有新定位），所以開始和結束導航都要自己更新一次 Live Activity，不能等下一筆定位。
 - **搜尋與導航語言**／**地圖與搜尋的語言**：設定最上「跟隨iPhone／繁體中文／English」，按「立即重新開啟 App」回主畫面結束後再點圖示。MapKit無指定API，寫App的 `AppleLanguages`、重開生效，地址地區另設 `AppleLocale`；CI已核zh-Hant-TW路名／候選中文，zh-Hant／en lproj皆名「測速地圖」，不改整支英文iPhone。
