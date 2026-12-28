@@ -58,6 +58,33 @@ final class RouteProgressTests: XCTestCase {
         }
     }
 
+    /// 在室內或剛開 App 就開始導航，還沒有可靠定位：先顯示路線的第一個轉彎，之後的語音不受影響。
+    func testFirstTurnShowsBeforeAnyReliableFix() throws {
+        let tracker = lRoute()
+        let shown = try XCTUnwrap(tracker.initialProgress(lastReliableFix: nil, now: t0))
+        XCTAssertEqual(shown.nextInstruction, "右轉進入忠孝東路")
+        XCTAssertEqual(shown.distanceToNextManeuver, 1_500, accuracy: 1)
+        XCTAssertEqual(shown.distanceRemaining, tracker.totalDistance)
+        XCTAssertFalse(shown.isOffRoute)
+
+        let fixes = segmentedTrack(from: origin, segments: [(0, 36, 150), (90, 36, 85)])
+        XCTAssertEqual(runRoute(tracker, fixes).map(\.event), runRoute(lRoute(), fixes).map(\.event))
+        XCTAssertNil(RouteProgressTracker(polyline: [origin], steps: []).initialProgress(lastReliableFix: nil, now: t0))
+    }
+
+    /// 只有最近的可靠定位才是現在的位置：搭捷運回到起點再開始導航時，舊定位可能正好在目的地旁邊。
+    func testOnlyRecentFixPlacesTheCarOnNewRoute() throws {
+        let tracker = lRoute()
+        let nearEnd = VehicleFix(point: tracker.polyline[22], speedMps: 0, course: nil, timestamp: t0)
+        let cases: [(age: TimeInterval, instruction: String)] = [
+            (0, "目的地在你的右邊"), (10, "目的地在你的右邊"), (11, "右轉進入忠孝東路"), (-1, "右轉進入忠孝東路"),
+        ]
+        for (age, instruction) in cases {
+            let shown = try XCTUnwrap(tracker.initialProgress(lastReliableFix: nearEnd, now: t0.addingTimeInterval(age)))
+            XCTAssertEqual(shown.nextInstruction, instruction, "定位是 \(age) 秒前的")
+        }
+    }
+
     func testProgressDistances() {
         let tracker = lRoute()
         let fix = VehicleFix(point: GeoMath.destination(from: origin, bearing: 0, distance: 1_000),

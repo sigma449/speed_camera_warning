@@ -91,6 +91,8 @@ public final class RouteProgressTracker {
     public var announceNowDistance: Double = 40
     /// 「現在」要提早幾秒念：車速快時 40 m 只有一秒多，念完已經過了。
     public var announceNowSeconds: Double = 3
+    /// 剛換上路線時，最後一筆可靠定位在這麼多秒內才當成現在的位置，更舊就算在路線起點。
+    public var recentFixAge: TimeInterval = 10
 
     /// 每個折線點的累積距離。
     private let cumulative: [Double]
@@ -158,6 +160,17 @@ public final class RouteProgressTracker {
         guard polyline.count > 1 else { return nil }
         let (segment, projection) = locate(point)
         return makeProgress(segment: segment, projection: projection, isOffRoute: false)
+    }
+
+    /// 剛換上路線時先顯示的下一步，不等下一筆定位；和 `progress(at:)` 一樣不播報。
+    /// 路線是從當時的位置規劃的：沒有可靠定位（室內、剛開 App）或定位太舊時就算在起點，顯示第一個轉彎。
+    public func initialProgress(lastReliableFix fix: VehicleFix?, now: Date) -> RouteProgress? {
+        guard polyline.count > 1 else { return nil }
+        if let fix, (0...recentFixAge).contains(now.timeIntervalSince(fix.timestamp)) {
+            return progress(at: fix.point)
+        }
+        let start = GeoMath.project(polyline[0], ontoSegment: polyline[0], polyline[1])
+        return makeProgress(segment: 0, projection: start, isOffRoute: false)
     }
 
     // MARK: - 內部

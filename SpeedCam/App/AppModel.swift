@@ -1016,15 +1016,26 @@ final class AppModel: ObservableObject {
         navigation.start(route: newRoute, destination: item, cameras: index)
         navigationVehicleMode = mode
         route = newRoute
+        showNextStepOnNewRoute()
         destinationName = item.name
         destinationCoordinate = MapItems.coordinate(of: item)
         rememberDestination(item, subtitle: subtitle)
-        if !isCruising { startCruise() }
+        if isCruising {
+            activity.update(activityState(), alert: nil)
+        } else {
+            startCruise()
+        }
         let km = newRoute.distance / 1_000
         var text = "開始導航，全程\(String(format: "%.1f", km))公里"
         if let first = navigation.firstInstruction { text += "，\(first)" }
         announcer.speak(text)
         statusMessage = navigation.routeHintWarning
+    }
+
+    /// 換上路線（開始導航、重新規劃）就顯示下一步，不等下一筆定位：室內或剛開 App 時，可靠定位可能很久才來。
+    /// 轉彎語音由下一筆可靠定位念，才不會漏。
+    private func showNextStepOnNewRoute() {
+        routeProgress = navigation.initialProgress(lastReliableFix: lastReliableFix)
     }
 
     /// 使用者從多工畫面滑掉 App 時，iOS 可能先通知（Apple 不保證每次都有）。
@@ -1108,10 +1119,7 @@ final class AppModel: ObservableObject {
                 self.route = plan.route
                 let warnings = [plan.warning?.text, self.navigation.routeHintWarning].compactMap { $0 }
                 self.statusMessage = warnings.isEmpty ? nil : warnings.joined(separator: "\n")
-                // 不等下一筆定位：藍線和下一步馬上換成新路線；轉彎語音由下一筆定位念，才不會漏
-                if let fix = self.lastReliableFix {
-                    self.routeProgress = self.navigation.progress(at: fix.point)
-                }
+                self.showNextStepOnNewRoute()
                 self.activity.update(self.activityState(), alert: nil)
             } catch {
                 guard !Task.isCancelled, self.navigation.destination === destination,
