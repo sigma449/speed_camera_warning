@@ -29,7 +29,7 @@ final class TripRecorder {
     private var availableBytes = 0
 
     @MainActor
-    func start(dataGeneratedAt: String) {
+    func start(dataGeneratedAt: String, vehicle: VehicleMode) {
         let now = Date()
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
@@ -37,7 +37,7 @@ final class TripRecorder {
         let device = uname(&system) == 0 ? withUnsafeBytes(of: &system.machine) {
             String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
         } : "unknown"
-        let note = "start app=\(version)(\(build)) data=\(dataGeneratedAt) ios=\(UIDevice.current.systemVersion) device=\(device)"
+        let note = "start app=\(version)(\(build)) data=\(dataGeneratedAt) ios=\(UIDevice.current.systemVersion) device=\(device) vehicle=\(vehicle.rawValue)"
         queue.async {
             guard self.handle == nil else { return }
             self.writing {
@@ -107,6 +107,11 @@ final class TripRecorder {
     /// App 自己的 CPU／記憶體（`ResourceRecorder` 每 10 秒一列）。
     func record(resources: ResourceSample, time: Date) {
         append(TripLog.row(time: time, resources: resources))
+    }
+
+    /// 機車模式的陀螺儀與加速度計（`MotionRecorder` 約每秒一次）。
+    func record(motion: [MotionSample]) {
+        if let row = TripLog.row(motion: motion) { append(row) }
     }
 
     func record(note: String, time: Date = Date()) {

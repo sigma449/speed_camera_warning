@@ -9,7 +9,8 @@ capture_trip_log() {
       echo "::error::無法設定行車紀錄截圖的文字大小：${size}"
       return 1
     fi
-    for scenario in list empty recording; do
+    # settings：設定主畫面上的開關（2026-12-28 從子畫面移上來）
+    for scenario in list empty recording settings; do
       launch_app -autoStartCruise NO -gallery -galleryTripLog "${scenario}"
       sleep 3
       shot "${prefix}-${scenario}-${text}-375"

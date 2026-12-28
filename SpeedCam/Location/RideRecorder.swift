@@ -12,6 +12,7 @@ struct RideEntry: Identifiable, Equatable {
 
 /// 使用者按「記錄」存下的路線（2026-12-10）。和回報問題用的 `TripRecorder` 是兩回事，檔案各自獨立。
 /// 每趟一個 CSV 邊走邊附加，結束時另存同名 JSON 摘要；App 中途被結束只剩 CSV 時，看清單會補算摘要。
+/// 機車模式另有同名的 `.motion`（陀螺儀原始資料），騎完算最大傾角；只留最近幾趟，算好的結果在摘要裡。
 final class RideRecorder {
     enum Outcome {
         case saved(RideEntry)
@@ -25,6 +26,8 @@ final class RideRecorder {
     private let reader = DispatchQueue(label: "tw.speedcammap.rides.reader", qos: .utility)
     private let fm = FileManager.default
     private let log = Logger(subsystem: "tw.speedcammap.app", category: "rides")
+    /// 陀螺儀原始資料（一小時約 650 KB）留幾趟：算法改了可以重算。
+    private let keptMotionFiles = 10
     private let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
 
     private struct Active {
@@ -34,15 +37,22 @@ final class RideRecorder {
         var count = 0
         /// 寫檔失敗後不再寫入，等結束或刪除時處理。
         var failure: Error?
+        let start: Date
+        /// 第一筆動作資料進來才建檔；寫入失敗就不再收，路線照常記錄。
+        var motion: FileHandle?
+        var motionFailed = false
     }
     /// 只在 queue 存取。
     private var active: Active?
+    /// 建動作資料檔時寫進檔頭：App 中途被結束時，補算摘要才知道是機車。
+    private var vehicle = VehicleMode.car
 
-    func start(at start: Date) throws {
+    func start(at start: Date, vehicle: VehicleMode) throws {
         try queue.sync {
+            self.vehicle = vehicle
             if let current = active {
                 guard current.failure != nil else { return }
-                try? current.handle.close()
+                close(current)
                 active = nil
             }
             let directory = try self.directory()
@@ -62,8 +72,42 @@ final class RideRecorder {
             }
             let handle = try FileHandle(forWritingTo: url)
             try handle.write(contentsOf: Data((RideLog.header + "\n").utf8))
-            active = Active(url: url, handle: handle, statistics: RideStatistics(start: start))
+            active = Active(url: url, handle: handle, statistics: RideStatistics(start: start), start: start)
         }
+    }
+
+    /// 途中換車種。
+    func change(vehicle: VehicleMode) {
+        queue.async { self.vehicle = vehicle }
+    }
+
+    /// 陀螺儀與加速度計（`MotionRecorder` 約每秒一次）。
+    func add(motion samples: [MotionSample]) {
+        queue.async {
+            guard var current = self.active, current.failure == nil, !current.motionFailed else { return }
+            do {
+                let handle = try current.motion ?? self.createMotionFile(for: current)
+                current.motion = handle
+                try handle.write(contentsOf: MotionLog.records(samples, since: current.start))
+            } catch {
+                self.log.error("陀螺儀資料停寫，傾角改用 GPS：\(error.localizedDescription, privacy: .private)")
+                current.motionFailed = true
+            }
+            self.active = current
+        }
+    }
+
+    private func createMotionFile(for ride: Active) throws -> FileHandle {
+        let url = motionURL(ride.url)
+        guard fm.createFile(atPath: url.path, contents: nil, attributes: protection) else { throw CocoaError(.fileWriteUnknown) }
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.write(contentsOf: MotionLog.header(start: ride.start, vehicle: vehicle))
+        return handle
+    }
+
+    private func close(_ ride: Active) {
+        try? ride.handle.close()
+        try? ride.motion?.close()
     }
 
     /// 寫檔失敗就停止這趟，已寫入的部分保留；`onFailure` 在主執行緒呼叫。
@@ -86,6 +130,7 @@ final class RideRecorder {
     }
 
     /// 寫完並存檔。App 即將結束時也會呼叫，所以是同步的。沒有在記錄時回 nil。
+    /// 傾角只有結束時是機車才算；汽車就不留動作資料。
     func finish(at end: Date) throws -> Outcome? {
         try queue.sync { () throws -> Outcome? in
             guard let current = active else { return nil }
@@ -94,14 +139,18 @@ final class RideRecorder {
                 active = nil
                 changed()
             }
-            try? current.handle.close()
+            close(current)
             if let failure = current.failure { throw failure }
             guard current.count > 0 else {
                 try fm.removeItem(at: current.url)
+                removeMotion(of: current.url)
                 return .empty
             }
-            let summary = current.statistics.summary(end: end)
+            var summary = current.statistics.summary(end: end)
+            summary.vehicle = vehicle
+            if !vehicle.isMotorcycle { removeMotion(of: current.url) }
             saveSummary(summary, for: current.url)
+            reader.async { self.pruneMotionFiles() }
             return .saved(RideEntry(url: current.url, summary: summary))
         }
     }
@@ -111,8 +160,9 @@ final class RideRecorder {
             guard let current = active else { return }
             active = nil
             defer { changed() }
-            try? current.handle.close()
+            close(current)
             try fm.removeItem(at: current.url)
+            removeMotion(of: current.url)
         }
     }
 
@@ -152,6 +202,43 @@ final class RideRecorder {
         }
     }
 
+    /// 這趟的最大傾角；汽車和 2026-12-28 之前沒有存車種的紀錄回 nil。算法沒改就用上次存的結果。
+    func lean(for entry: RideEntry) async throws -> LeanAnalysis? {
+        try await reading { try self.leanAnalysis(for: entry.url, summary: entry.summary) }
+    }
+
+    /// 在 reader 上執行。原始資料已經清掉時，舊版算的結果照用，不改用 GPS 重算。
+    private func leanAnalysis(for csv: URL, summary fallback: RideSummary) throws -> LeanAnalysis? {
+        var summary = (try? storedSummary(for: csv)) ?? fallback
+        guard summary.vehicle?.isMotorcycle == true else { return nil }
+        let hasMotion = fm.fileExists(atPath: motionURL(csv).path)
+        if let done = summary.lean, done.isCurrent || !hasMotion { return done }
+        let motion = try hasMotion ? MotionLog.decode(Data(contentsOf: motionURL(csv))) : nil
+        let points = RideLog.points(from: try String(contentsOf: csv, encoding: .utf8))
+        let analysis = LeanEstimator.analyse(points: points, motion: motion?.samples ?? [])
+        summary.lean = analysis
+        saveSummary(summary, for: csv)
+        return analysis
+    }
+
+    /// 只留最近幾趟的陀螺儀原始資料；要清掉的先算好傾角存進摘要。在 reader 上執行。
+    private func pruneMotionFiles() {
+        do {
+            let files = try fm.contentsOfDirectory(at: directory(), includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == MotionLog.fileExtension }
+                .sorted { $0.lastPathComponent > $1.lastPathComponent }
+            for file in files.dropFirst(keptMotionFiles) {
+                let csv = file.deletingPathExtension().appendingPathExtension("csv")
+                if fm.fileExists(atPath: csv.path), let summary = try self.summary(for: csv) {
+                    _ = try leanAnalysis(for: csv, summary: summary)
+                }
+                try fm.removeItem(at: file)
+            }
+        } catch {
+            log.error("清理陀螺儀資料失敗：\(error.localizedDescription, privacy: .private)")
+        }
+    }
+
     func points(of entry: RideEntry) async throws -> [RidePoint] {
         try await reading { RideLog.points(from: try String(contentsOf: entry.url, encoding: .utf8)) }
     }
@@ -162,6 +249,7 @@ final class RideRecorder {
             try self.fm.removeItem(at: entry.url)
             let summary = self.summaryURL(entry.url)
             if self.fm.fileExists(atPath: summary.path) { try self.fm.removeItem(at: summary) }
+            self.removeMotion(of: entry.url)
         }
     }
 
@@ -180,6 +268,17 @@ final class RideRecorder {
 
     private func summaryURL(_ csv: URL) -> URL {
         csv.deletingPathExtension().appendingPathExtension("json")
+    }
+
+    private func motionURL(_ csv: URL) -> URL {
+        csv.deletingPathExtension().appendingPathExtension(MotionLog.fileExtension)
+    }
+
+    private func removeMotion(of csv: URL) {
+        let url = motionURL(csv)
+        guard fm.fileExists(atPath: url.path) else { return }
+        do { try fm.removeItem(at: url) }
+        catch { log.error("刪除陀螺儀資料失敗：\(error.localizedDescription, privacy: .private)") }
     }
 
     /// 摘要存不進去不影響路線本身，下次看清單會再補算。
@@ -208,13 +307,22 @@ final class RideRecorder {
         let points = RideLog.points(from: try String(contentsOf: csv, encoding: .utf8))
         guard let first = points.first, let last = points.last else {
             try fm.removeItem(at: csv)
+            removeMotion(of: csv)
             return nil
         }
         var statistics = RideStatistics(start: first.time)
         for point in points { statistics.add(point) }
-        let summary = statistics.summary(end: last.time)
+        var summary = statistics.summary(end: last.time)
+        summary.vehicle = motionVehicle(of: csv)
         saveSummary(summary, for: csv)
         return summary
+    }
+
+    /// 動作資料檔頭記的車種；沒有這個檔就不知道。
+    private func motionVehicle(of csv: URL) -> VehicleMode? {
+        guard let handle = try? FileHandle(forReadingFrom: motionURL(csv)) else { return nil }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: MotionLog.headerSize)).flatMap { MotionLog.decode($0)?.vehicle }
     }
 
     private func changed() {

@@ -88,16 +88,20 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - **搜尋目的地**：`MKLocalSearchCompleter` 邊打邊出候選、快速搜尋（加油站／停車場等）、最近目的地最多 15 筆。搜尋／選候選共用可取消工作，以世代／查詢／畫面存活驗回填；關閉／選定立即失效化，晚到不得改目的地。
 - **常用地點（2026-11-27 使用者要求）**：Core `SavedPlaces`：住家、公司各一（再設即取代），常用最多 20、同名 50 m 內更新不重複，改名 trim／空白回原名／30 字；App `SavedPlaceStore` 存 UserDefaults `savedPlaces.v1`，解碼失敗原值備份 `.unreadable` 一次，未編輯時回前景重讀，只存本機、不上傳／匯出。
   搜尋頁沒輸入時最上「常用」：住家／公司大按鈕＋常用列，已設點了預覽（名稱「住家」「公司」），未設進頁內指定模式（選結果／候選／最近即存、不導航）；最近目的地與已存同名 100 m 內不重列，右滑「加入常用」、長按可設住家／公司。選點卡標題列星號（實心＝50 m 內已存）開選單設住家／公司／常用或移除；設定→常用地點可指定（`SearchView(assigning:)` 存後關閉）、改名、刪除、排序。
-- **行車紀錄（2026-12-01 使用者同意）**：設定「行車紀錄」預設關；開啟後每趟巡航寫 Application Support `TripLogs/trip-*.csv`（Core `TripLog` 九欄：fix／section／camera／note，事件精簡不含 path），檔案保護 completeUntilFirstUserAuthentication、不備份，最多 10 趟／100 MB；只在使用者按分享時離開手機，恢復預設值不動。
+- **行車紀錄（2026-12-01 使用者同意）**：設定「行車紀錄」預設關，**開關在設定主畫面、語言下面第一個（2026-12-28 使用者：不要進子選單才能開關）**，清單另一頁；開啟後每趟巡航寫 Application Support `TripLogs/trip-*.csv`（Core `TripLog` 九欄：fix／section／camera／note，事件精簡不含 path），檔案保護 completeUntilFirstUserAuthentication、不備份，最多 10 趟／100 MB；只在使用者按分享時離開手機，恢復預設值不動。
   **氣壓第0步（2026-12-02）**：同檔加 `baro`（CMAltimeter 相對高度／kPa）、iOS15+ `alt`（絕對高度／acc／prec），`BarometerRecorder` 隨紀錄開關／巡航起停；開關時先問「動作與健身」（`NSMotionUsageDescription`），拒絕／無氣壓計只記 note。**僅收資料、不影響任何提醒**；高架判斷待實車匝道資料分析後再談。
   **App 資源用量（2026-12-18 使用者要求）**：同檔每 10 秒一列 `perf`（Core `ResourceSample`／`CPUUsageMeter`，App `ResourceRecorder` 跟著寫定位列，不另開計時器）：App CPU（一核100%）、phys_footprint、可用記憶體、發熱、低耗電、電量／充電、亮度、地圖／測速頁／背景、導航、跟隨方式；切頁另記 `page` note。只記錄，給實機判斷耗電。
+  **動作感測器（2026-12-28）**：機車模式同檔約每秒一列 `motion`（Core `MotionLog`：100 Hz 平均成 10 Hz 的角速度／加速度，base64），`start` 附車種、途中換車種記 `vehicle`；只給核對傾角用。
   iOS 27 的 `CMAbsoluteAltitudeData.timestamp` 實測是2001起算（舊版寫成2052年），比開機秒數大一天以上改用 reference date；舊檔分析用前一列時間。
-  **12/5–6 重機雙機實測（iPhone 7＋12 Pro 共 5 檔，一支手機架、一支口袋；哪支在哪裡是推測、未向使用者確認，分析在 `build\stage-baro`、未進 repo）**：建國高架、水源快速、市民高架等上下匝道看得到（約 ±6～17 m／200～700 m），兩機同段差中位數約 1 m；但**迎風造成假高度**：73 次停車有 69 次停下後高度掉（同趟兩機不獨立；2026-12-10 更正，原寫 84／88 是算錯），擬合約 −13～−17 m ×（車速/100）²，80 km/h 以上約 10～17 m、和匝道同量級；40～60 km/h 12/5 約 4～5 m、12/6 幾乎為 0，兩天不一致。高架判斷須先做車速補償＋路形比對，單一常數補償反讓兩機差變大，未定案。
+  **12/5–6 重機雙機實測（iPhone 7＋12 Pro 共 5 檔，一支手機架、一支口袋；2026-12-28 使用者說 iPhone 7 都固定在手機架上，分析在 `build\stage-baro`、未進 repo）**：建國高架、水源快速、市民高架等上下匝道看得到（約 ±6～17 m／200～700 m），兩機同段差中位數約 1 m；但**迎風造成假高度**：73 次停車有 69 次停下後高度掉（同趟兩機不獨立；2026-12-10 更正，原寫 84／88 是算錯），擬合約 −13～−17 m ×（車速/100）²，80 km/h 以上約 10～17 m、和匝道同量級；40～60 km/h 12/5 約 4～5 m、12/6 幾乎為 0，兩天不一致。高架判斷須先做車速補償＋路形比對，單一常數補償反讓兩機差變大，未定案。
 - **路線記錄（2026-12-10 使用者要求）**：和「行車紀錄」（回報問題用）分開。由「更多」→「記錄路線」或測速頁「記錄」開始（2026-12-15 起不再常駐主畫面）：沒巡航就一起開始巡航，記錄中左下才出現經過時間膠囊、底色仍黑（紅底留給超速），按了先確認「結束並儲存／刪除／繼續」；結束跳摘要，設定→路線記錄看清單、左滑刪除。停止巡航（含滑掉 App）自動存檔，不跳摘要。
   Core `RideLog`：可靠定位每秒一點寫 Application Support `Rides/ride-*.csv`（每點直接寫、排除備份），結束另存同名 JSON 摘要；中途被結束只剩 CSV 時，看清單補算。不上傳、不自動刪、恢復預設值不動。寫檔失敗停止記錄並顯示訊息，不影響提醒。
   **快速道路・高架（2026-12-22 使用者看設計圖選定）**：摘要在 G 值前列出每段（編號、OSM 路名、時間、「X上 → Y下」、公里）與合計，點一段地圖放大、「看全程」回來；第一次打開才在背景算（「正在判斷」），結果存進摘要 JSON（`ExpresswayAnalysis.version` 變了重算）。Core `ExpresswayDetector` 是 12/21 離線試算的兩狀態 Viterbi 移植（GPS＋行向＋OSM 路口，有氣壓再加高度），全台路網 `Resources/expressway_network.json`（`data-pipeline\build_expressway_network.py` 由 OSM PBF 產生，ODbL），對照測試用沿路網合成的軌跡、不放使用者路線。CSV 第7欄存氣壓相對高度（`BarometerRecorder` 記錄中才開、和行車紀錄共用同一串流；拒絕權限照常記錄、只用 GPS）。
   設定「路線顏色」（`RideRouteColors`，`AppPreferences.rideRouteColorsKey`）：預設依道路種類分色（方案 D：一般藍、國道 #2F3B52、快速道路・高架 #3FB5A3，白邊；避開提醒用的紅黃橘綠、色弱模擬可分）、或整條藍色；兩種都有編號圓牌，恢復預設值不動。只驗過台北幾條路與合成軌跡，平行平面道路可能誤判。
-  最高車速須相鄰點（≤2.6秒、差≤15 km/h）佐證；行進時間與距離同一門檻（任一點≥1 m/s），停等與停著失聯的漂移不算。**G 值由 GPS 車速變化／車速×轉向速度推算、約3秒平均、標「估計」**，不用加速度計（機車震動、口袋方向不定）；相鄰點變化＞1.2 G 視為 GPS 跳動不採用；12/5–6 兩機同趟最大值（加速／煞車／過彎）0.43／0.31／0.70 對 0.38／0.31／0.63、0.51／0.36／0.77 對 0.48／0.34／0.77。瞬間急煞會偏低，未用真正的 G 感測器核對。
+  **最大傾角（2026-12-28 使用者看設計圖選定）**：只有機車模式，摘要在四格數字下面、快速道路・高架上面，「向左／向右」各一格，點一下地圖放大到那個彎（圓點旁寫「右 41°・52 km/h」）；汽車不顯示也不讀陀螺儀，舊紀錄沒有存車種、不補算。**沒有設定、沒有手動切換**：以固定為主用陀螺儀，偵測到可能放口袋的那幾段改用 GPS、數字前寫「約」；騎完才算，中途裝上手機架也分得開。沒有真的偵測到就不寫「口袋」（太短／沒資料另有說法）。
+  `MotionRecorder` 整個 App 只用一個 `CMMotionManager`（100 Hz、不用權限），只在「機車且（記錄路線或行車紀錄巡航中）」才開；原始資料存同名 `.motion`（檔頭有車種，App 中途被結束也算得出來），寫失敗只停這個檔；只留最近 10 趟，清掉前先算好存進摘要 JSON（`LeanAnalysis.version` 變了且原始資料還在才重算）。
+  Core `LeanEstimator`：直行的重力＝上、加減速與側傾方向＝前，不必歸零；側傾轉速積分＋「車速×轉向速度」互補濾波，超過 15° 要 GPS 同側佐證，低於 10° 不列，未滿 20 km/h 不算。固定／口袋看過彎、停車、每次坐回去時手機有沒有自己動，以及和 GPS 差多少；**門檻全由模擬調出（`build\stage-lean`，未進 repo），還沒有實車陀螺儀資料**。模擬：手機架每個彎誤差約 ±2°；幾乎不動的口袋分不出來，但那時陀螺儀也一樣準。改算法要重產 `lean_parity.json`（合成騎乘，不放使用者路線）。
+  最高車速須相鄰點（≤2.6秒、差≤15 km/h）佐證；行進時間與距離同一門檻（任一點≥1 m/s），停等與停著失聯的漂移不算。**G 值由 GPS 車速變化／車速×轉向速度推算、約3秒平均、標「估計」**，不用加速度計（傾角另用陀螺儀，見上）；相鄰點變化＞1.2 G 視為 GPS 跳動不採用；12/5–6 兩機同趟最大值（加速／煞車／過彎）0.43／0.31／0.70 對 0.38／0.31／0.63、0.51／0.36／0.77 對 0.48／0.34／0.77。瞬間急煞會偏低，未用真正的 G 感測器核對。
 - **測速頁（2026-12-15 使用者看設計圖選定）**：不畫地圖的整頁，巡航中點地圖左下車速膠囊進、頁內「地圖」回；不存檔，打開 App 一律先進地圖，只做直式。切換只換畫面，巡航／導航／語音／記錄不動；地圖在測速頁不掛載，回來直接回到目前位置。
   **目前車速固定在螢幕正中央，任何狀態都不能移動**；「超速！」在正上方、速限牌在正下方的固定位置；上半部不加外框：圖示＋類型・高架／平面＋地址（或取締項目）、距離或區間倒數、剩餘距離條；區間的均速／剩餘在副標、建議時速用綠／橘字不用色塊；超速整頁紅。導航中不顯示下一個轉彎，只聽語音。
   內容由 Core `SpeedPageContent` 決定（區間＞已預告照相＞區間預告）；已偵測但未到提醒距離只寫「前方有照相點」、不給距離，避免誤寫「前方沒有照相點」。
@@ -151,9 +155,9 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - `-galleryUserCameras place|fixed|fixed-current|redLight|redLight-current|both|official|added|modified|settings|empty`：375pt選點／表單／詳情／管理，15也可用；純記憶體假資料，不碰個人編輯檔。`-galleryBottom`看表單備註／詳情底部／隱藏清單，settings加`-galleryMiddle`看修改清單；完整截圖含兩種字級。
 - `-galleryUserCameras quick-button|quick-confirmation|quick-navigation|quick-camera|quick-section|unset|unset-edit`：行車按鈕／確認卡（含導航、照相、區間同屏）／速限未設詳情與修改表單；375pt、一般／放大字、iOS15也拍。確認卡示例固定顯示、不啟動定位／反查或倒數，不代表手勢／實播驗收。
 - `-galleryBeepInterval min|default|max|distances`：正式嗶聲滑桿的0.5／5／10秒、近距頂到上限的「提醒距離」，純記憶體設定示例，375pt一般／放大字，iOS15也拍，不讀寫個人偏好。
-- `-galleryTripLog list|empty|recording`：行車紀錄設定頁記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `TripLogs`。
+- `-galleryTripLog list|empty|recording|settings`：行車紀錄清單頁／設定主畫面的開關記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `TripLogs`。
 - `-gallerySpeedPage cruise|parked|ahead|camera|overspeed|section|section-fast|zero|approach|tech|stopped|motion-settings`：測速頁各狀態／動畫設定，可加 `-speedMotion road|sides|stars|off`；`-galleryControls idle|more`：下排按鈕平常／記錄中／導航超速／沒巡航，及更多選單／選車種。皆375pt記憶體示例，iOS15也拍；`-speedPage`（可配 `-demo`）直接進正式測速頁。
-- `-galleryRide recording|summary|list|empty|settings`：路線記錄中（淺灰底模擬淺色地圖）／摘要／清單／設定區塊記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `Rides`；`summary|summary-blue|summary-gps|summary-selected|summary-dark|summary-computing|summary-none` 加 `-galleryMiddle` 捲到快速道路・高架（分色／整條藍／只用 GPS／點一段放大／深色地圖／計算中／沒有走）。
+- `-galleryRide recording|summary|list|empty|settings`：路線記錄中（淺灰底模擬淺色地圖）／摘要／清單／設定區塊記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `Rides`；`summary|summary-blue|summary-gps|summary-selected|summary-dark|summary-computing|summary-none` 加 `-galleryMiddle` 捲到快速道路・高架（分色／整條藍／只用 GPS／點一段放大／深色地圖／計算中／沒有走）；`lean|lean-selected|lean-pocket|lean-mixed|lean-one-side|lean-none|lean-computing` 加 `-galleryMiddle` 捲到最大傾角（固定／點右彎／口袋且點左彎／部分口袋／只有一側／沒有彎／計算中）。
 - `-gallerySavedPlaces search|assign|card|card-menu|settings|rename|banner-style`：常用地點搜尋／指定／選點卡星號與選單／管理／改名及A／B設定，記憶體示例、不讀寫個人地點或偏好；375pt一般／放大字，iOS15也拍。
 - `-switchPages 秒數`：測速頁和地圖一直互換，只給 CI 量記憶體（`docs\CI.md`「CPU 與記憶體」）。
 - `-speechProbe all|app|cutoff|restart|reuseWord|reuseCut`：導航念到一半插播緊急語音，結果只寫 log，只給 CI 用（`docs\CI.md`「語音插播」）。
@@ -243,6 +247,7 @@ gh workflow run build-ipa.yml --repo sigma449/speed_camera_warning --ref copilot
 **已知問題／待辦**：
 - **山路繞彎提早算通過（2026-12-23 發現，牽涉冷卻規格，待使用者決定）**：`behindAndClose`（直線 <200 m、在後方、最近 <250 m）會把還沒到的照相點先記成通過，真的到時不提醒。全台 3,688 個來車方向試算 15 個（北宜 31.7K 兩向、32.2K、43.1K、46.7K 等）；2026-12-06 實車往宜蘭經過 32.2K 熱點整趟沒提醒。同日另一支手機約 20 秒沒定位，推算誤判通過（實際最近還有 280 m 以上），真的到時也沒提醒，是同一類。
   建議修法（未做）：記成通過時實際最近距離 >60 m 就不算真的到，之後照相點又在前方、比最遠時靠近 30 m 以上（或比最近時近 20 m）就重新提醒。試算（本機 `build\stage-fix7`，未進 repo）：漏報 14→0（每次加的定位誤差不同，與上面 15 差 1），旁邊不會經過的 7,706 段路提醒 2,843→2,872 次；沒定位時已通過、恢復後又報 21→46／37,408，還沒到就恢復卻漏報 42→6／13,096；12/5–6 五份實車紀錄多 7 次提醒，之後都騎到 4～29 m 內。
+- **導航時旁邊道路的照相點也會提醒（2026-12-28 實車，待使用者決定）**：iPhone 7 一趟 7.6 km 導航中，真的經過的 3 個都有兩段提醒、對向的沒報，但另有 3 個在別條路（最近 185／334／493 m）也提醒，其中一個是沒騎上去的國道。建議（未做、改規格要先同意）：導航中只報路線會經過的，機車模式不報國道的。
 - 規劃中拖圖暫停，路線算好後仍重新倒數；隧道備案不看 `axis`（只有軸向的隧道照相點 10 支，7 支屬區間）。
 - 和平西路／重慶南路口多功能科技執法（2026-10-01 啟用；闖紅燈、不停讓行人等，無超速）目前資料沒有（2026-12-22 版查過），要加須使用者同意並核座標。
 - `83881-32` redLight融合超速／50、原enforcesSpeed=true，類型衝突待核，非新增加兩段。

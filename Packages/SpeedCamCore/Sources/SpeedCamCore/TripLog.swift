@@ -73,6 +73,8 @@ public enum TripLog {
 
     public static func row(time: Date, note: String) -> String { event(time, "note", note) }
 
+    static func motionRow(at time: Date, _ detail: String) -> String { event(time, "motion", detail) }
+
     /// 氣壓計：`rel` 是相對本趟開始讀取時的高度變化（公尺），`kPa` 是當下氣壓。
     /// 天氣會讓相對高度慢慢漂移，只適合比較短時間（例如上下匝道幾十秒）內的變化。
     public static func row(time: Date, relativeAltitude: Double, pressureKPa: Double) -> String {

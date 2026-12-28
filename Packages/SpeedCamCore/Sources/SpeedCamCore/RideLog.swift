@@ -108,10 +108,14 @@ public struct RideSummary: Codable, Equatable, Sendable {
     public var maxCorneringG: Double?
     /// 走在國道／快速道路／高架上的幾段；騎完後在背景算，還沒算（或舊版算的）是 nil 或版本不符。
     public var expressways: ExpresswayAnalysis?
+    /// 結束記錄時選的車種；2026-12-28 之前的紀錄沒有存。
+    public var vehicle: VehicleMode?
+    /// 機車的最大傾角，算的時機和 `expressways` 相同；汽車和舊紀錄沒有。
+    public var lean: LeanAnalysis?
 
     public init(start: Date, end: Date, distanceMeters: Double, movingSeconds: Double, maxSpeedKmh: Double,
                 maxAccelerationG: Double? = nil, maxBrakingG: Double? = nil, maxCorneringG: Double? = nil,
-                expressways: ExpresswayAnalysis? = nil) {
+                expressways: ExpresswayAnalysis? = nil, vehicle: VehicleMode? = nil, lean: LeanAnalysis? = nil) {
         self.start = start
         self.end = end
         self.distanceMeters = distanceMeters
@@ -121,6 +125,8 @@ public struct RideSummary: Codable, Equatable, Sendable {
         self.maxBrakingG = maxBrakingG
         self.maxCorneringG = maxCorneringG
         self.expressways = expressways
+        self.vehicle = vehicle
+        self.lean = lean
     }
 
     public var duration: TimeInterval { max(0, end.timeIntervalSince(start)) }

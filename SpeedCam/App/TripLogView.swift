@@ -1,7 +1,23 @@
 import SwiftUI
 
-struct TripLogView: View {
+/// 設定主畫面的「行車紀錄」：開關直接放這裡，下一頁只有檔案清單（2026-12-28 使用者：不要進子選單才能開關）。
+struct TripLogSettingsSection<Destination: View>: View {
     @Binding var enabled: Bool
+    @ViewBuilder let destination: () -> Destination
+
+    var body: some View {
+        Section {
+            Toggle("巡航時自動記錄", isOn: $enabled)
+            NavigationLink("查看和分享紀錄", destination: destination)
+        } header: {
+            Text("行車紀錄（回報提醒問題用）")
+        } footer: {
+            Text("位置、提醒時間和手機狀態只存在這支手機，按「分享」才會離開手機。")
+        }
+    }
+}
+
+struct TripLogView: View {
     let recorder: TripRecorder
     @State private var entries: [TripRecorder.Entry]?
     @State private var revision = 0
@@ -10,7 +26,7 @@ struct TripLogView: View {
     @State private var errorMessage: String?
 
     var body: some View {
-        TripLogForm(enabled: $enabled, entries: entries, onShare: { entry in
+        TripLogForm(entries: entries, onShare: { entry in
             if requestedShare == nil { requestedShare = entry.url }
         }, onDelete: { url in
             Task {
@@ -50,7 +66,6 @@ struct TripLogView: View {
 }
 
 private struct TripLogForm: View {
-    @Binding var enabled: Bool
     let entries: [TripRecorder.Entry]?
     let onShare: (TripRecorder.Entry) -> Void
     let onDelete: (URL?) -> Void
@@ -66,14 +81,9 @@ private struct TripLogForm: View {
     var body: some View {
         Form {
             Section {
-                Toggle("記錄行車紀錄", isOn: $enabled).frame(minHeight: 44)
-            } footer: {
-                Text("巡航時把每秒位置、氣壓高度、提醒時間，以及 App 每 10 秒的 CPU、記憶體、電量和發熱狀態存在這支手機，方便你回報提醒太早、太晚或手機發燙。氣壓高度要允許「動作與健身」，不允許仍會記位置。只有你按「分享」時才會離開手機；最多保留 10 趟，關掉就不再記錄。")
-            }
-            Section("巡航紀錄") {
                 if let entries {
                     if entries.isEmpty {
-                        Text("還沒有紀錄。打開上面的開關，下次巡航就會開始記錄。")
+                        Text("還沒有紀錄。在設定打開「巡航時自動記錄」就會開始。")
                     }
                     ForEach(entries) { entry in
                         let minutes = Int(entry.duration / 60)
@@ -102,6 +112,8 @@ private struct TripLogForm: View {
                 } else {
                     ProgressView("讀取行車紀錄")
                 }
+            } footer: {
+                Text("點一筆可以分享，往左滑可以刪除。內容有每秒位置、氣壓高度和提醒時間，選機車時再加上車身的轉動和晃動（用來核對傾角），以及 App 每 10 秒的 CPU、記憶體、電量和發熱狀態。氣壓高度要允許「動作與健身」，不允許仍會記位置。最多保留 10 趟，超過會自動刪掉最舊的。")
             }
             if let entries, !entries.isEmpty {
                 Section {
@@ -145,11 +157,13 @@ struct TripLogGalleryView: View {
 
     var body: some View {
         AdaptiveNavigationStack {
-            if ["list", "empty", "recording"].contains(scenario) {
-                TripLogForm(enabled: $enabled, entries: entries, onShare: { _ in showSampleNotice = true },
-                            onDelete: { url in entries.removeAll { !$0.isRecording && (url == nil || $0.url == url) } })
-            } else {
-                Text("無效的行車紀錄 gallery 情境：\(scenario)")
+            switch scenario {
+            case "list", "empty", "recording": form
+            case "settings":
+                Form { TripLogSettingsSection(enabled: $enabled) { form } }
+                    .navigationTitle("設定")
+                    .navigationBarTitleDisplayMode(.inline)
+            default: Text("無效的行車紀錄 gallery 情境：\(scenario)")
             }
         }
         .alert("這是畫面示例，沒有可分享的檔案。", isPresented: $showSampleNotice) {
@@ -157,5 +171,10 @@ struct TripLogGalleryView: View {
         }
         .frame(maxWidth: 375)
         .frame(maxWidth: .infinity)
+    }
+
+    private var form: some View {
+        TripLogForm(entries: entries, onShare: { _ in showSampleNotice = true },
+                    onDelete: { url in entries.removeAll { !$0.isRecording && (url == nil || $0.url == url) } })
     }
 }

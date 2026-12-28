@@ -28,8 +28,8 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
         assert not any("-route-" in path.name or "3d" in path.name for path in images)
         assert not any(path.name == demo_speed or path.name.startswith(f"{speed_prefix}-") for path in images)
     elif profile == "full":
-        # 提醒距離上下限（2026-12-23）：一般與放大字各一張
-        assert len(images) == (141 if ios15 else 186)
+        # 2026-12-28：最大傾角 9 張、設定主畫面的行車紀錄開關 2 張
+        assert len(images) == (152 if ios15 else 197)
         checked = (tmp_path / "screenshots" / "launch" / "times.csv").read_text(encoding="utf-8").splitlines()[1:]
         launches = json.loads((tmp_path / "sim-state.json").read_text())["launches"]
         if not ios15:  # iOS 26 的搜尋壓測自己啟動 App，另有完成檢查
@@ -61,13 +61,18 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
             for text in ("normal", "large-text"):
                 assert (tmp_path / "screenshots" / f"{places_prefix}-{scenario}-{text}-375.png").exists()
         trip_prefix = "ios15-20-trip-log" if entry == "ios15-run.sh" else "52-trip-log"
-        for scenario in ("list", "empty", "recording"):
+        for scenario in ("list", "empty", "recording", "settings"):
             for text in ("normal", "large-text"):
                 assert (tmp_path / "screenshots" / f"{trip_prefix}-{scenario}-{text}-375.png").exists()
         ride_prefix = "ios15-22-ride" if entry == "ios15-run.sh" else "53-ride"
-        for scenario in ("recording", "summary", "list", "empty"):
+        for scenario in ("recording", "summary", "list", "empty", "settings"):
             for text in ("normal", "large-text"):
                 assert (tmp_path / "screenshots" / f"{ride_prefix}-{scenario}-{text}-375.png").exists()
+        assert {path.name for path in images if path.name.startswith(f"{ride_prefix}-lean")} == {
+            *(f"{ride_prefix}-lean{state}-middle-normal-375.png"
+              for state in ("", "-selected", "-pocket", "-mixed", "-one-side", "-none", "-computing")),
+            *(f"{ride_prefix}-lean{state}-middle-large-text-375.png" for state in ("-pocket", "-mixed")),
+        }
         assert not any(path.name.startswith(f"{ride_prefix}-button-") for path in images)
         normal_speed = ("cruise", "parked", "camera", "overspeed", "section", "section-fast", "zero", "approach", "tech", "stopped",
                         "motion-settings")

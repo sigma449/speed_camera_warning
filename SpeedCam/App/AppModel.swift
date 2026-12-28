@@ -33,6 +33,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var tripLogEnabled = false
     let tripRecorder = TripRecorder()
     private let barometer = BarometerRecorder()
+    private let motion = MotionRecorder()
     private let resources = ResourceRecorder()
     /// 目前是不是在測速頁（RootView 告知；只給行車紀錄用，不發布、不重畫）。
     private var speedPageVisible = false
@@ -44,6 +45,7 @@ final class AppModel: ObservableObject {
         didSet {
             guard (oldValue == nil) != (rideStart == nil) else { return }
             if rideStart == nil { barometer.stopRide() } else { barometer.startRide() }
+            updateMotionRecording()
         }
     }
     /// 剛結束的一趟，主畫面跳出摘要。
@@ -463,14 +465,23 @@ final class AppModel: ObservableObject {
         if enabled { barometer.requestPermissionIfNeeded() } else { stopTripLog() }
     }
 
-    /// 行車紀錄、氣壓計與 App 資源用量一起開關；都只寫進紀錄，不影響提醒。
+    /// 行車紀錄、氣壓計、陀螺儀（機車）與 App 資源用量一起開關；都只寫進紀錄，不影響提醒。
     private func startTripLog() {
-        tripRecorder.start(dataGeneratedAt: database.generatedAt)
+        tripRecorder.start(dataGeneratedAt: database.generatedAt, vehicle: settings.vehicleMode)
         barometer.start(recorder: tripRecorder)
         resources.start()
+        updateMotionRecording()
+    }
+
+    /// 陀螺儀只在機車模式、有地方要用時才讀：路線記錄算最大傾角，行車紀錄留原始資料。
+    private func updateMotionRecording() {
+        let isMotorcycle = settings.vehicleMode.isMotorcycle
+        motion.update(ride: isMotorcycle && rideStart != nil ? rideRecorder : nil,
+                      trip: isMotorcycle && tripLogEnabled && isCruising ? tripRecorder : nil)
     }
 
     private func stopTripLog() {
+        updateMotionRecording()
         resources.stop()
         barometer.stop()
         tripRecorder.stop()
@@ -503,7 +514,7 @@ final class AppModel: ObservableObject {
         guard isCruising else { return }   // 沒有定位權限：startCruise 已跳出說明
         let now = Date()
         do {
-            try rideRecorder.start(at: now)
+            try rideRecorder.start(at: now, vehicle: settings.vehicleMode)
             rideStart = now
         } catch {
             rideFailed("無法開始記錄路線", error)
@@ -1355,6 +1366,9 @@ final class AppModel: ObservableObject {
         }
         applySettingsToComponents()
         if old.vehicleMode != settings.vehicleMode {
+            rideRecorder.change(vehicle: settings.vehicleMode)
+            updateMotionRecording()
+            if tripLogEnabled { tripRecorder.record(note: "vehicle \(settings.vehicleMode.rawValue)") }
             if let p = preview {
                 beginPreview(to: p.item, subtitle: p.subtitle)
                 preview?.wantsRoute = p.wantsRoute || p.stage == .route

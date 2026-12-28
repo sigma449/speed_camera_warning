@@ -62,6 +62,29 @@ enum RideExpressways {
     case failed(String)
 }
 
+/// 最大傾角的計算進度；騎完第一次打開才算，算完存進摘要。
+enum RideLean {
+    /// 汽車，或 2026-12-28 之前沒有存車種的紀錄：不顯示這一塊。
+    case hidden
+    case computing
+    case done(LeanAnalysis)
+    case failed(String)
+}
+
+enum LeanSide: Hashable {
+    case left, right
+
+    var title: String { self == .left ? "向左" : "向右" }
+
+    func peak(in analysis: LeanAnalysis) -> LeanAnalysis.Peak? { self == .left ? analysis.left : analysis.right }
+}
+
+/// 點了清單的哪一項，地圖就放大到那裡。
+enum RideFocus: Hashable {
+    case segment(Int)
+    case lean(LeanSide)
+}
+
 /// 路線記錄地圖的道路顏色（2026-12-22 設計圖方案 D）。避開提醒用的紅、黃、橘、綠，國道和快速道路・高架明暗差大，色弱也分得出來。
 enum RideRouteStyle {
     static let freeway = UIColor(red: 0x2F / 255, green: 0x3B / 255, blue: 0x52 / 255, alpha: 1)
@@ -80,27 +103,39 @@ struct RideDetailView: View {
     let points: [RidePoint]?
     let isMapDark: Bool
     var expressways: RideExpressways = .computing
+    var lean: RideLean = .hidden
     var colors: RideRouteColors = .defaultValue
-    /// 只給 CI 截圖：一打開就捲到「快速道路・高架」。
-    var scrollToExpressways = false
-    /// 只給 CI 截圖：一打開就像點了清單的這一段。
-    var initialSelection: Int? = nil
-    @State private var selected: Int?
+    /// 只給 CI 截圖：一打開就捲到這一塊。
+    var initialBlock: Block?
+    /// 只給 CI 截圖：一打開就像點了清單的這一項。
+    var initialFocus: RideFocus?
+    @State private var focus: RideFocus?
     @Environment(\.sizeCategory) private var textSize
+    /// 傾角小圖跟著字級放大。
+    @ScaledMetric(relativeTo: .title) private var leanDrawingHeight: CGFloat = 32
+
+    enum Block: Hashable {
+        case lean, expressways
+    }
 
     private var segments: [ExpresswaySegment] {
         if case .done(let analysis) = expressways { return analysis.segments }
         return []
     }
 
+    private var leanAnalysis: LeanAnalysis? {
+        if case .done(let analysis) = lean { return analysis }
+        return nil
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             Group {
                 if let points {
-                    RideMap(points: points, segments: segments, colors: colors, selected: selected, isDark: isMapDark)
+                    RideMap(points: points, segments: segments, lean: leanAnalysis, colors: colors, focus: focus, isDark: isMapDark)
                         .overlay(alignment: .topTrailing) {
-                            if selected != nil {
-                                Button { selected = nil } label: {
+                            if focus != nil {
+                                Button { focus = nil } label: {
                                     Text("看全程")
                                         .font(.system(size: 17, weight: .semibold))
                                         .padding(.horizontal, 16)
@@ -129,6 +164,7 @@ struct RideDetailView: View {
                             cell("距離", Self.distance(summary.distanceMeters))
                             cell("行進中平均", summary.averageMovingSpeedKmh.map { "\(Int($0.rounded())) km/h" } ?? "－")
                         }
+                        leanSection
                         expresswaySection
                         Text("G 值（估計）").font(.headline).padding(.top, 4)
                         grid(columns: 3) {
@@ -142,18 +178,119 @@ struct RideDetailView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .onAppear {
-                    if let initialSelection { selected = initialSelection }
-                    guard scrollToExpressways else { return }
-                    DispatchQueue.main.async { proxy.scrollTo(Self.expresswaysID, anchor: .top) }
+                    if let initialFocus { focus = initialFocus }
+                    guard let initialBlock else { return }
+                    DispatchQueue.main.async { proxy.scrollTo(initialBlock, anchor: .top) }
                 }
             }
         }
     }
 
-    private static let expresswaysID = "expressways"
+    // MARK: 最大傾角
+
+    @ViewBuilder private var leanSection: some View {
+        switch lean {
+        case .hidden:
+            EmptyView()
+        case .computing:
+            leanTitle
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("正在計算這趟的傾角")
+            }
+            .font(.subheadline)
+        case .failed(let message):
+            leanTitle
+            Text("算不了：\(message)").font(.subheadline)
+        case .done(let analysis):
+            leanTitle
+            if analysis.left == nil && analysis.right == nil {
+                Text("這趟沒有明顯的彎，算不出傾角。").font(.subheadline)
+            } else {
+                grid(columns: 2) {
+                    leanCell(.left, analysis.left)
+                    leanCell(.right, analysis.right)
+                }
+                Text(Self.leanMethod(analysis.method))
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                footnote(Self.leanNote(analysis))
+            }
+        }
+    }
+
+    private var leanTitle: some View {
+        Text("最大傾角").font(.headline).padding(.top, 4).id(Block.lean)
+    }
+
+    /// 數字怎麼來的。只有真的偵測到才寫「口袋」。
+    private static func leanMethod(_ method: LeanAnalysis.Method) -> String {
+        switch method {
+        case .gyroscope: return "手機固定在車上，用陀螺儀計算。"
+        case .pocket: return "手機可能放在口袋，改用 GPS 估計。"
+        case .mixed: return "部分路段手機可能在口袋，那幾段用 GPS 估計。"
+        case .partial: return "部分路段的陀螺儀資料不夠，那幾段用 GPS 估計。"
+        case .tooShort: return "騎太短，來不及校正，用 GPS 估計。"
+        case .noSensor: return "沒有陀螺儀資料，用 GPS 估計。"
+        }
+    }
+
+    private static func leanNote(_ analysis: LeanAnalysis) -> String {
+        let shown = [analysis.left, analysis.right].compactMap { $0 }
+        guard shown.contains(where: \.isEstimate) else { return "騎直線時會自動校正，僅供參考。" }
+        return shown.allSatisfy(\.isEstimate) ? "GPS 每秒只有一筆，急彎會偏低，僅供參考。"
+            : "寫「約」的是 GPS 估計：每秒只有一筆，急彎會偏低，僅供參考。"
+    }
+
+    /// 沒有明顯彎的那一側寫「－」，不能點。
+    @ViewBuilder private func leanCell(_ side: LeanSide, _ peak: LeanAnalysis.Peak?) -> some View {
+        if let peak {
+            let isSelected = focus == .lean(side)
+            Button { focus = isSelected ? nil : .lean(side) } label: {
+                leanContent(side, peak)
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(isSelected ? Color.white : .clear, lineWidth: 2))
+                    .contentShape(RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(side.title)最大傾角\(peak.isEstimate ? "約" : "") \(Int(peak.degrees.rounded())) 度，時速 \(Int(peak.speedKmh.rounded())) 公里")
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityHint(isSelected ? "再點一下看全程" : "在地圖上放大這個彎")
+        } else {
+            leanContent(side, nil)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(side.title)沒有明顯的彎")
+        }
+    }
+
+    private func leanContent(_ side: LeanSide, _ peak: LeanAnalysis.Peak?) -> some View {
+        HStack(alignment: .bottom, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(side.title).font(.footnote).foregroundStyle(BannerStyle.secondaryText)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    if peak?.isEstimate == true {
+                        Text("約").font(.subheadline.weight(.bold))
+                    }
+                    Text(peak.map { "\(Int($0.degrees.rounded()))°" } ?? "－")
+                        .font(.title.weight(.heavy)).monospacedDigit()
+                }
+                .lineLimit(1).minimumScaleFactor(0.7)
+            }
+            Spacer(minLength: 0)
+            if let peak {
+                LeanDrawing(degrees: side == .left ? -peak.degrees : peak.degrees)
+                    .frame(width: leanDrawingHeight * 1.5, height: leanDrawingHeight)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(UIColor.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    // MARK: 快速道路・高架
 
     @ViewBuilder private var expresswaySection: some View {
-        Text("快速道路・高架").font(.headline).padding(.top, 4).id(Self.expresswaysID)
+        Text("快速道路・高架").font(.headline).padding(.top, 4).id(Block.expressways)
         switch expressways {
         case .computing:
             HStack(spacing: 8) {
@@ -207,8 +344,8 @@ struct RideDetailView: View {
     }
 
     private func segmentRow(_ index: Int, _ segment: ExpresswaySegment) -> some View {
-        let isSelected = selected == index
-        return Button { selected = isSelected ? nil : index } label: {
+        let isSelected = focus == .segment(index)
+        return Button { focus = isSelected ? nil : .segment(index) } label: {
             HStack(alignment: .top, spacing: 12) {
                 RideSegmentBadge(number: index + 1)
                 VStack(alignment: .leading, spacing: 2) {
@@ -332,6 +469,33 @@ struct RideDetailView: View {
     }()
 }
 
+/// 地面、垂直虛線和傾著的車：從車後面看，左右和騎的人一樣。
+private struct LeanDrawing: View {
+    /// 右傾為正。
+    let degrees: Double
+
+    var body: some View {
+        Canvas { context, size in
+            let foot = CGPoint(x: size.width / 2, y: size.height - 3)
+            let faint = GraphicsContext.Shading.color(.white.opacity(0.55))
+            var ground = Path()
+            ground.move(to: CGPoint(x: 1, y: foot.y))
+            ground.addLine(to: CGPoint(x: size.width - 1, y: foot.y))
+            context.stroke(ground, with: faint, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            var upright = Path()
+            upright.move(to: foot)
+            upright.addLine(to: CGPoint(x: foot.x, y: 1))
+            context.stroke(upright, with: faint, style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
+            let angle = CGFloat(degrees * .pi / 180), length = size.height * 0.75
+            var bike = Path()
+            bike.move(to: foot)
+            bike.addLine(to: CGPoint(x: foot.x + length * sin(angle), y: foot.y - length * cos(angle)))
+            context.stroke(bike, with: .color(.white), style: StrokeStyle(lineWidth: size.height * 0.16, lineCap: .round))
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 /// 清單和地圖共用的段落編號圓牌。
 struct RideSegmentBadge: View {
     let number: Int
@@ -356,12 +520,15 @@ struct RideDetailScreen: View {
     @AppStorage(AppPreferences.rideRouteColorsKey) private var colors = RideRouteColors.defaultValue
     @State private var points: [RidePoint]?
     @State private var expressways = RideExpressways.computing
+    @State private var lean = RideLean.computing
     @State private var errorMessage: String?
+
+    private var isMotorcycle: Bool { entry.summary.vehicle?.isMotorcycle == true }
 
     var body: some View {
         RideDetailView(summary: entry.summary, points: points,
                        isMapDark: MapBaseStyle.resolved(stored: mapStyle).isDark(daylight: isDaylight),
-                       expressways: expressways, colors: colors)
+                       expressways: expressways, lean: isMotorcycle ? lean : .hidden, colors: colors)
             .navigationTitle("路線記錄")
             .navigationBarTitleDisplayMode(.inline)
             .task {
@@ -370,6 +537,15 @@ struct RideDetailScreen: View {
                 } catch {
                     points = []
                     errorMessage = error.localizedDescription
+                }
+                // 傾角比較快，先算
+                if isMotorcycle {
+                    do {
+                        let analysis = try await recorder.lean(for: entry)
+                        lean = analysis.map(RideLean.done) ?? .hidden
+                    } catch {
+                        lean = .failed(error.localizedDescription)
+                    }
                 }
                 // 舊紀錄或判斷方法更新後第一次打開才算，算完存進摘要，下次直接顯示
                 do {
@@ -409,7 +585,7 @@ struct RideSettingsSection<Destination: View>: View {
     private static func section(_ selection: Binding<RideRouteColors>, _ destination: @escaping () -> Destination) -> some View {
         Section {
             NavigationLink(destination: destination) {
-                Text("查看路線、快速道路・高架、最高車速和 G 值").frame(minHeight: 44)
+                Text("查看路線、傾角、快速道路・高架、最高車速和 G 值").frame(minHeight: 44)
             }
             Picker("路線顏色", selection: selection) {
                 ForEach(RideRouteColors.allCases) { Text($0.title).tag($0) }
@@ -418,7 +594,7 @@ struct RideSettingsSection<Destination: View>: View {
         } header: {
             Text("路線記錄")
         } footer: {
-            Text("依道路種類分色：國道深灰藍、快速道路和高架淺青綠、其他道路藍色。選「整條藍色」時，快速道路・高架只看清單和地圖上的編號。")
+            Text("依道路種類分色：國道深灰藍、快速道路和高架淺青綠、其他道路藍色。選「整條藍色」時，快速道路・高架只看清單和地圖上的編號。最大傾角只有車種選機車時才會算。")
         }
     }
 }
@@ -509,12 +685,13 @@ private struct RideList<Destination: View>: View {
 }
 
 /// 整條路線放進畫面，起點綠、終點紅；快速道路・高架加編號，選「依道路種類分色」時另外上色。
-/// 點清單的某一段就放大到那一段。iOS 15 起共用 MKMapView。
+/// 點清單的某一段或某一側的傾角，就放大到那裡。iOS 15 起共用 MKMapView。
 private struct RideMap: UIViewRepresentable {
     let points: [RidePoint]
     let segments: [ExpresswaySegment]
+    let lean: LeanAnalysis?
     let colors: RideRouteColors
-    let selected: Int?
+    let focus: RideFocus?
     let isDark: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator() }
@@ -543,17 +720,33 @@ private struct RideMap: UIViewRepresentable {
             coordinator.drawn = key
             draw(on: container.map, coordinator)
         }
-        if selected != coordinator.focused {
-            coordinator.focused = selected
-            let part = selected.flatMap { segments.indices.contains($0) ? segments[$0] : nil }
-                .map { RideLog.slice(points, from: $0.start, to: $0.end).map(\.coordinate) } ?? []
-            if !part.isEmpty {
-                // 上方多留空間，段落編號才不會被右上角的「看全程」蓋住（按鈕下緣 56 pt＋圓牌半徑 14 pt）
-                container.show(MKPolyline(coordinates: part, count: part.count).boundingMapRect, animated: true, top: 76)
+        if focus != coordinator.focused {
+            coordinator.focused = focus
+            if let corner = coordinator.corner { container.map.removeAnnotation(corner) }
+            coordinator.corner = nil
+            // 上方多留空間，段落編號和傾角才不會被右上角的「看全程」蓋住（按鈕下緣 56 pt＋圓牌半徑 14 pt）
+            if case .segment(let index)? = focus, segments.indices.contains(index), let part = path(of: segments[index]) {
+                container.show(part, animated: true, top: 76)
+            } else if case .lean(let side)? = focus, let analysis = lean, let peak = side.peak(in: analysis) {
+                let corner = Corner(side: side, peak: peak)
+                coordinator.corner = corner
+                container.map.addAnnotation(corner)
+                container.show(Self.surroundings(of: corner.coordinate), animated: true, top: 76, minimumMeters: 0)
             } else if let route = container.route {
                 container.show(route, animated: true)
             }
         }
+    }
+
+    private func path(of segment: ExpresswaySegment) -> MKMapRect? {
+        let part = RideLog.slice(points, from: segment.start, to: segment.end).map(\.coordinate)
+        return part.isEmpty ? nil : MKPolyline(coordinates: part, count: part.count).boundingMapRect
+    }
+
+    /// 那個彎的前後左右：畫面寬約 360 公尺，看得出是哪個彎。
+    private static func surroundings(of center: CLLocationCoordinate2D) -> MKMapRect {
+        let point = MKMapPoint(center), meter = MKMapPointsPerMeterAtLatitude(center.latitude)
+        return MKMapRect(x: point.x - 150 * meter, y: point.y - 75 * meter, width: 300 * meter, height: 150 * meter)
     }
 
     /// 先畫所有白邊再畫顏色，相鄰兩段的白邊才不會蓋到彼此的顏色。
@@ -589,7 +782,7 @@ private struct RideMap: UIViewRepresentable {
     final class Container: UIView {
         let map = MKMapView()
         var route: MKMapRect? { didSet { if let route { show(route, animated: false) } } }
-        private var pending: (rect: MKMapRect, animated: Bool, top: CGFloat)?
+        private var pending: (rect: MKMapRect, animated: Bool, top: CGFloat, minimumMeters: Double)?
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -598,8 +791,9 @@ private struct RideMap: UIViewRepresentable {
 
         required init?(coder: NSCoder) { fatalError("只由程式建立") }
 
-        func show(_ rect: MKMapRect, animated: Bool, top: CGFloat = 48) {
-            pending = (rect, animated, top)
+        /// 很短的一段也至少顯示約 300 公尺寬。
+        func show(_ rect: MKMapRect, animated: Bool, top: CGFloat = 48, minimumMeters: Double = 300) {
+            pending = (rect, animated, top, minimumMeters)
             setNeedsLayout()
         }
 
@@ -608,9 +802,8 @@ private struct RideMap: UIViewRepresentable {
             map.frame = bounds
             guard let pending, bounds.width > 0, bounds.height > 0 else { return }
             self.pending = nil
-            // 很短的一段也至少顯示約 300 公尺寬
             let rect = pending.rect
-            let minimum = 300 * MKMapPointsPerMeterAtLatitude(MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude)
+            let minimum = pending.minimumMeters * MKMapPointsPerMeterAtLatitude(MKMapPoint(x: rect.midX, y: rect.midY).coordinate.latitude)
             let padded = rect.insetBy(dx: -max(0, minimum - rect.width) / 2, dy: -max(0, minimum - rect.height) / 2)
             map.setVisibleMapRect(padded, edgePadding: UIEdgeInsets(top: pending.top, left: 32, bottom: 24, right: 32),
                                   animated: pending.animated)
@@ -642,12 +835,70 @@ private struct RideMap: UIViewRepresentable {
         }
     }
 
+    /// 傾角最大的那個彎：深色圓點，旁邊寫「右 41°・52 km/h」。
+    final class Corner: NSObject, MKAnnotation {
+        let coordinate: CLLocationCoordinate2D
+        let text: String
+        let spoken: String
+        /// 彎的外側（正北起算的角度）：字放這邊才不會蓋住彎裡的路線。不知道行向就放上面。
+        let outward: Double
+
+        init(side: LeanSide, peak: LeanAnalysis.Peak) {
+            coordinate = peak.point.coordinate
+            let degrees = Int(peak.degrees.rounded()), speed = Int(peak.speedKmh.rounded()), about = peak.isEstimate ? "約 " : ""
+            text = "\(side == .left ? "左" : "右") \(about)\(degrees)°・\(speed) km/h"
+            spoken = "\(side.title)傾角最大的彎，\(about)\(degrees) 度，時速 \(speed) 公里"
+            outward = peak.course.map { $0 + (side == .left ? 90 : -90) } ?? 0
+        }
+    }
+
+    final class CornerView: MKAnnotationView {
+        init(corner: Corner) {
+            super.init(annotation: corner, reuseIdentifier: nil)
+            frame = CGRect(x: 0, y: 0, width: 18, height: 18)
+            let dot = UIView(frame: bounds)
+            Self.style(dot)
+            let label = UILabel()
+            label.text = corner.text
+            label.font = .systemFont(ofSize: 17, weight: .bold)
+            label.textColor = .white
+            label.sizeToFit()
+            let pill = UIView(frame: label.bounds.insetBy(dx: -14, dy: -7))
+            Self.style(pill)
+            label.center = CGPoint(x: pill.bounds.midX, y: pill.bounds.midY)
+            pill.addSubview(label)
+            // 往外側推到剛好離開圓點
+            let angle = CGFloat(corner.outward * .pi / 180), across = sin(angle), up = cos(angle)
+            let sideways = (pill.bounds.width / 2 + 15) / max(abs(across), 0.001)
+            let vertical = (pill.bounds.height / 2 + 15) / max(abs(up), 0.001)
+            let reach = min(sideways, vertical)
+            pill.center = CGPoint(x: bounds.midX + across * reach, y: bounds.midY - up * reach)
+            addSubview(pill)
+            addSubview(dot)
+            displayPriority = .required
+            zPriority = .max
+            isAccessibilityElement = true
+            accessibilityLabel = corner.spoken
+        }
+
+        required init?(coder: NSCoder) { fatalError("只由程式建立") }
+
+        /// 和編號圓牌同樣外觀：深色底、白框。
+        private static func style(_ view: UIView) {
+            view.backgroundColor = RideRouteStyle.badge
+            view.layer.cornerRadius = view.bounds.height / 2
+            view.layer.borderColor = UIColor.white.cgColor
+            view.layer.borderWidth = 2
+        }
+    }
+
     final class Coordinator: NSObject, MKMapViewDelegate {
         var styles: [ObjectIdentifier: Style] = [:]
         var segmentOverlays: [MKPolyline] = []
         var badges: [Badge] = []
+        var corner: Corner?
         var drawn: String?
-        var focused: Int?
+        var focused: RideFocus?
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             guard let line = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
@@ -669,6 +920,7 @@ private struct RideMap: UIViewRepresentable {
                 view.accessibilityLabel = "第 \(badge.number) 段"
                 return view
             }
+            if let corner = annotation as? Corner { return CornerView(corner: corner) }
             guard let end = annotation as? End else { return nil }
             let view = MKMarkerAnnotationView(annotation: end, reuseIdentifier: nil)
             let isStart = end.title == "起點"
@@ -743,15 +995,26 @@ struct RideGalleryView: View {
         ])
     }
 
+    /// 示意線的第幾個轉折點；行向取前後兩點的方位。
+    private static func demoPeak(_ index: Int, _ degrees: Double, _ kmh: Double, isEstimate: Bool = false) -> LeanAnalysis.Peak {
+        let point = demoPoints[index]
+        return LeanAnalysis.Peak(degrees: degrees, time: point.time, speedKmh: kmh, point: point.point,
+                                 course: GeoMath.bearing(from: demoPoints[index - 1].point, to: demoPoints[index + 1].point),
+                                 isEstimate: isEstimate)
+    }
+
+    private static let demoLean = LeanAnalysis(method: .gyroscope, left: demoPeak(7, 38, 48), right: demoPeak(6, 41, 52))
+
     var body: some View {
         AdaptiveNavigationStack {
             switch Self.scenario {
             case "recording": mainScreen
-            case "summary": detail(.done(Self.demoAnalysis(usedBarometer: true)), colors: .byRoadType)
+            case "summary": detail(.done(Self.demoAnalysis(usedBarometer: true)), lean: .done(Self.demoLean), colors: .byRoadType)
+            case let name where name.hasPrefix("lean"): leanDetail(name)
             case "summary-blue": detail(.done(Self.demoAnalysis(usedBarometer: true)), colors: .singleBlue)
             case "summary-gps": detail(.done(Self.demoAnalysis(usedBarometer: false)), colors: .byRoadType)
             case "summary-selected":
-                detail(.done(Self.demoAnalysis(usedBarometer: true)), colors: .byRoadType, initialSelection: 0)
+                detail(.done(Self.demoAnalysis(usedBarometer: true)), colors: .byRoadType, focus: .segment(0))
             case "summary-dark": detail(.done(Self.demoAnalysis(usedBarometer: true)), colors: .byRoadType, isMapDark: true)
             case "summary-computing": detail(.computing, colors: .byRoadType)
             case "summary-none": detail(.done(ExpresswayAnalysis(usedBarometer: true, segments: [])), colors: .byRoadType)
@@ -771,12 +1034,34 @@ struct RideGalleryView: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// 「-galleryMiddle」捲到快速道路・高架那一段（放大字時在第一頁看不到）。
-    private func detail(_ expressways: RideExpressways, colors: RideRouteColors, isMapDark: Bool = false,
-                        initialSelection: Int? = nil) -> some View {
-        RideDetailView(summary: Self.samples[0].summary, points: Self.demoPoints, isMapDark: isMapDark,
-                       expressways: expressways, colors: colors, scrollToExpressways: Self.scrollToMiddle,
-                       initialSelection: initialSelection)
+    /// 最大傾角：固定、點右彎、口袋（點左彎、深色地圖）、部分在口袋、只有一側、沒有彎、計算中。
+    @ViewBuilder private func leanDetail(_ name: String) -> some View {
+        let expressways = RideExpressways.done(ExpresswayAnalysis(usedBarometer: true, segments: []))
+        switch name {
+        case "lean": detail(expressways, lean: .done(Self.demoLean))
+        case "lean-selected": detail(expressways, lean: .done(Self.demoLean), focus: .lean(.right))
+        case "lean-pocket":
+            detail(expressways, lean: .done(LeanAnalysis(method: .pocket, left: Self.demoPeak(7, 34, 48, isEstimate: true),
+                                                         right: Self.demoPeak(6, 36, 52, isEstimate: true))),
+                   isMapDark: true, focus: .lean(.left))
+        case "lean-mixed":
+            detail(expressways, lean: .done(LeanAnalysis(method: .mixed, left: Self.demoPeak(7, 33, 48, isEstimate: true),
+                                                         right: Self.demoPeak(12, 41, 52))), focus: .lean(.right))
+        case "lean-one-side":
+            detail(expressways, lean: .done(LeanAnalysis(method: .partial, left: nil, right: Self.demoPeak(6, 24, 31))))
+        case "lean-none": detail(expressways, lean: .done(LeanAnalysis(method: .gyroscope, left: nil, right: nil)))
+        case "lean-computing": detail(.computing, lean: .computing)
+        default: Text("無效的路線記錄 gallery 情境：\(name)")
+        }
+    }
+
+    /// 「-galleryMiddle」捲到傾角或快速道路・高架那一段（放大字時在第一頁看不到）。
+    private func detail(_ expressways: RideExpressways, lean: RideLean = .hidden, colors: RideRouteColors = .byRoadType,
+                        isMapDark: Bool = false, focus: RideFocus? = nil) -> some View {
+        let block: RideDetailView.Block = Self.scenario.hasPrefix("lean") ? .lean : .expressways
+        return RideDetailView(summary: Self.samples[0].summary, points: Self.demoPoints, isMapDark: isMapDark,
+                              expressways: expressways, lean: lean, colors: colors,
+                              initialBlock: Self.scrollToMiddle ? block : nil, initialFocus: focus)
             .navigationTitle("路線記錄")
             .navigationBarTitleDisplayMode(.inline)
     }

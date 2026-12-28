@@ -117,7 +117,7 @@ CI 的截圖 `auto`：App／Shared／Widget／`scripts/ci`／`project.yml` 改�
 | 情境 | iOS 26 | iOS 15 |
 |---|---|---|
 | `smoke` | 5 張：啟動、設定、375 pt 照相／區間、過期卡片 | 2 張：啟動、設定 |
-| `gallery` | 橫幅（含導航＋照相 A／B）、窄版／大字、Live Activity、過期、選點、我的照相點、嗶聲滑桿、常用地點與字卡設定、行車紀錄、路線記錄、測速頁與下排按鈕 | 我的照相點 47 張、嗶聲滑桿與提醒距離 8 張、常用地點與字卡設定 14 張、行車紀錄 6 張、路線記錄 24 張、測速頁與下排按鈕 27 張；不載入 Live Activity |
+| `gallery` | 橫幅（含導航＋照相 A／B）、窄版／大字、Live Activity、過期、選點、我的照相點、嗶聲滑桿、常用地點與字卡設定、行車紀錄、路線記錄、測速頁與下排按鈕 | 我的照相點 47 張、嗶聲滑桿與提醒距離 8 張、常用地點與字卡設定 14 張、行車紀錄 8 張、路線記錄 33 張、測速頁與下排按鈕 27 張；不載入 Live Activity |
 | `map` | 展示（含測速頁）、地圖、選點、預覽、新舊地圖 | 對應舊地圖與測速頁 |
 | `search` | 語言候選、搜尋壓測 | 候選、搜尋壓測 |
 | `full` | 186 張；gallery＋map＋search | 141 張；不含內部對照 |
@@ -243,22 +243,24 @@ iOS 26 導航＋照相對照：`29`／`49`（一般字級）、`33`／`50`（放
 
 ### 行車紀錄截圖
 
-兩版共用 `scripts\ci\trip-log-screenshots.sh`，`gallery`／`full`／`all` 各拍 6 張，不增加 smoke。
-`-gallery -galleryTripLog list|empty|recording` 只用記憶體假資料，不讀寫 `Application Support\TripLogs`。
+兩版共用 `scripts\ci\trip-log-screenshots.sh`，`gallery`／`full`／`all` 各拍 8 張，不增加 smoke。
+`-gallery -galleryTripLog list|empty|recording|settings` 只用記憶體假資料，不讀寫 `Application Support\TripLogs`。
 檔名中的 `P` 在 iOS 26 是 `52-trip-log`，iOS 15 是 `ios15-20-trip-log`；`T` 是 `normal` 或 `large-text`。均為 375 pt。
 
 | 檔名 | 下載真圖後核對 |
 |---|---|
-| `P-list-T-375.png` | 開關已開、說明可讀；每趟「日期・時長・大小」與分享圖示清楚，「全部刪除」為紅字 |
-| `P-empty-T-375.png` | 開關關閉、空清單說明完整 |
+| `P-settings-T-375.png` | 設定主畫面那一塊：「巡航時自動記錄」開關、「查看和分享紀錄」和說明都完整 |
+| `P-list-T-375.png` | 說明可讀；每趟「日期・時長・大小」與分享圖示清楚，「全部刪除」為紅字；這頁沒有開關 |
+| `P-empty-T-375.png` | 空清單說明完整，寫出要到設定打開哪個開關 |
 | `P-recording-T-375.png` | 記錄中那趟標「記錄中」，大字不截斷 |
 
 截圖不證明實際寫檔、鎖屏背景寫入、檔案保護或分享面板；這些須實機確認。
 
 ### 路線記錄截圖
 
-兩版共用 `scripts\ci\ride-screenshots.sh`，`gallery`／`full`／`all` 各拍 8 張。
+兩版共用 `scripts\ci\ride-screenshots.sh`，`gallery`／`full`／`all` 各拍 33 張。
 `-gallery -galleryRide recording|summary|list|empty|settings` 只用記憶體假資料，不讀寫 `Application Support\Rides`；`summary`、`summary-blue`、`summary-gps`、`summary-selected`（點一段放大）、`summary-dark`（深色地圖）、`summary-computing`、`summary-none` 再加 `-galleryMiddle` 捲到「快速道路・高架」，檔名多 `-middle`。
+`lean`（手機固定，兩側都有）、`lean-selected`（點「向右」，地圖放大到那個彎）、`lean-pocket`（口袋、數字前有「約」、點「向左」、深色地圖）、`lean-mixed`（部分路段在口袋）、`lean-one-side`（一側寫「－」）、`lean-none`、`lean-computing` 加 `-galleryMiddle` 捲到「最大傾角」；放大字只拍 `lean-pocket` 和 `lean-mixed`。看放大後圓點旁的字有沒有超出地圖、蓋到「看全程」。模擬器沒有陀螺儀，這些是固定的示例數字，不代表實際讀得到感測器。
 檔名 `P-情境-T-375.png`：`P` 在 iOS 26 是 `53-ride`，iOS 15 是 `ios15-22-ride`；`T` 是 `normal` 或 `large-text`。
 `recording` 看計時、切換提示和右側按鈕有沒有互相擠壓；`summary` 看地圖線與起終點、數字不截斷、G 值標「估計」；
 `list`／`empty` 看每趟日期、距離、時間、最高車速與空清單說明。不證明實際記錄、存檔或確認選單，須實機確認。
@@ -339,7 +341,7 @@ H5（使用者 2026-11-16 決定）讓闖紅燈也走兩段；RouteProbe 的相�
 
 | 命令或條件 | 現在的行為／與原本的差異 |
 |---|---|
-| `timeout-minutes`／env | `_macos.yml` 各工作共用 job 90、主步驟 75 分鐘，留收證據時間；同一組截圖依機器快慢可差 20 分鐘，`all` 約 50 分鐘。task／label／SHA／manifest／情境／mode／cases／runs／acceptance 明確傳入 |
+| `timeout-minutes`／env | `_macos.yml` 各工作共用 job 100、主步驟 85 分鐘，留收證據時間；同一組截圖依機器快慢可差 20 分鐘，`all` 約 50 分鐘。task／label／SHA／manifest／情境／mode／cases／runs／acceptance 明確傳入 |
 | checkout `ref: github.sha` | 每台 runner 固定同個 commit；不再各自讀可能移動的 branch |
 | `setup-python` | 明確 Python 3.12，不依 runner 預設版本 |
 | download `ci-data` 的 `if` | iOS／IPA／replay 才取同輪包；stress、plan、compare 不抓資料 |
