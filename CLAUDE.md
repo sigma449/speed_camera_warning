@@ -59,7 +59,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
   2026-12-01 Mapillary 街景（往台北序列）：26.2K、32.2K、33.3K 測速桿與座標約 20 m 內相符；19K／23.1K／37.2K 未辨識出設備；第 4 段雨霧、間隔大無法核對，仍待實測。證據 `build\stage-gates\gates-report.md`（未進 repo）。
 - **車種**：汽車／紅黃牌／白牌（`VehicleMode`），舊 `motorcycle` 對應白牌不變，規則在 `RouteRules`。
   - 請求／路線綁車種世代，預覽切換取消重算、完成前禁開始／舊倒數，說明用實際車種；導航切換重規劃，舊結果不得覆新。
-  - **紅黃牌可走國道3甲（2026-12-29 使用者同意）**：開放 250cc 以上、重機免收費；Apple 一律標成收費（實測），所以只走國道3甲、沒走其他國道（<800 m）時不算收費；同一次回傳裡比原本選的快才改用它，其他路線照 Apple 順序、不比時間。白牌照樣避開。`RouteRules.freeways` 不含國道3甲，`heavyMotorcycleFreeways` 另放（由 `namedRoads` 的 `freewayRef` 分出，線形檔不必重產）。
+  - **紅黃牌可走國道3甲（2026-12-29 使用者同意）**：開放 250cc 以上、重機免收費；Apple 一律標成收費（實測），所以只走國道3甲、沒走其他國道（<800 m）時不算收費；同一次回傳裡比原本選的快才改用它，其他路線照 Apple 順序、不比時間。白牌照樣避開。`RouteRules.freeways` 不含國道3甲，`heavyMotorcycleFreeways` 另放（由 `namedRoads` 的 `freewayRef` 分出，線形檔不必重產）。預覽卡走國道3甲時寫「走國道3甲」，其他寫「避開國道」。
   - 紅黃牌避其他國道／收費，可走快速／高架；先只避收費取多線，排收費／國道，全不符才退避高速。不可直接 `highwayPreference = .avoid`（會擋快速／高架）；免費國2／4／6／8／10用線形排除。
   - 白牌只走平面，避高速／收費，再排 `data-pipeline/manual/white_plate_restricted.csv`（含新生高架、洲美）。
   - `RoadMatcher`／`Resources/road_lines.json`（OSM）：連續≥800 m且距離中位數≤10 m；平行縣道191／國5僅30 m內不夠。無法分層，僅Apple標高速才比國道；線形載入失敗紅黃牌退平面。

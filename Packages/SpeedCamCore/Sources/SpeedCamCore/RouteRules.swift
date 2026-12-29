@@ -64,6 +64,13 @@ public struct RoutePlan<Route> {
     public var requestIndex: Int
     public var routeIndex: Int
     public var issues: [RouteIssue]
+    /// 紅黃牌走了國道3甲（開放大型重機）。
+    public var usesHeavyMotorcycleFreeway = false
+
+    /// 預覽時說明怎麼規劃的；走國道3甲時不能再寫「避開國道」。
+    public func note(for mode: VehicleMode) -> String? {
+        usesHeavyMotorcycleFreeway ? "走國道3甲" : mode.routeNote
+    }
 }
 
 public enum RoutePlanError: LocalizedError, Equatable {
@@ -180,9 +187,10 @@ public struct RouteRules: Sendable {
                 let found = issues(of: item.facts, mode: mode)
                 var plan = RoutePlan(route: item.route, warning: nil, requestIndex: requestIndex,
                                      routeIndex: routeIndex, issues: found)
+                plan.usesHeavyMotorcycleFreeway = usesHeavyMotorcycleFreeway(item.facts, mode: mode)
                 if found.isEmpty {
                     let time = item.facts.travelTime
-                    if usable == nil || (time < usable!.time && usesHeavyMotorcycleFreeway(item.facts, mode: mode)) {
+                    if usable == nil || (time < usable!.time && plan.usesHeavyMotorcycleFreeway) {
                         usable = (plan, time)
                     }
                     continue

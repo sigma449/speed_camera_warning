@@ -64,6 +64,7 @@ final class RouteRulesTests: XCTestCase {
     func testRedYellowKeepsExpresswaysAndAsksForOnlyTollFree() async throws {
         let result = try await plan(.motorcycleRedYellow, responses: [[("快速道路", facts(elsewhere, highways: true))]])
         XCTAssertEqual(result.plan.route, "快速道路")
+        XCTAssertEqual(result.plan.note(for: .motorcycleRedYellow), "避開國道")
         XCTAssertNil(result.plan.warning)
         XCTAssertEqual(result.requests, [RouteRequestOption(avoidHighways: false, avoidTolls: true, alternates: true)])
     }

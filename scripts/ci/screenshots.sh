@@ -289,6 +289,9 @@ shot "18-settings-red-yellow"
 launch_app -autoStartCruise NO -vehicleMode motorcycleRedYellow -previewHold route -previewTo "24.8016,120.9717,新竹車站"
 sleep 15
 shot "19-preview-red-yellow"
+launch_app -autoStartCruise NO -vehicleMode motorcycleRedYellow -previewHold route -previewTo "24.9917,121.6583,石碇區公所"
+sleep 15
+shot "19b-preview-freeway-3a"
 launch_app -autoStartCruise NO -vehicleMode motorcycleWhite -previewHold route -previewTo "24.8016,120.9717,新竹車站"
 sleep 15
 shot "20-preview-white"

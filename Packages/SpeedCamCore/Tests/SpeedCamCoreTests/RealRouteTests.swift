@@ -79,6 +79,7 @@ final class RealRouteTests: XCTestCase {
 
         let plan = try await rules.plan(mode: .motorcycleRedYellow) { _ in [("平面", surface), ("國道3甲", open)] }
         XCTAssertEqual(plan.route, "國道3甲")
+        XCTAssertEqual(plan.note(for: .motorcycleRedYellow), "走國道3甲")
         XCTAssertNil(plan.warning)
 
         // 後面接國道5號就不行，收費也照樣算

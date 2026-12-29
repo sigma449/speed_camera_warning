@@ -881,6 +881,8 @@ final class AppModel: ObservableObject {
         var route: MKRoute?
         /// 找不到符合車種規則的路線時，給使用者看的提醒。
         var routeWarning: String?
+        /// 怎麼規劃的，例如「避開國道」；汽車沒有。
+        var routeNote: String?
         var stage: Stage = .place
         /// 使用者已經要看路線（或時間到了），路線算好就切換過去。
         var wantsRoute = false
@@ -916,6 +918,7 @@ final class AppModel: ObservableObject {
                       self.previewPlanning.complete(request, currentMode: self.settings.vehicleMode) else { return }
                 self.preview?.route = plan.route
                 self.preview?.routeWarning = plan.warning?.text
+                self.preview?.routeNote = plan.note(for: request.mode)
                 if self.preview?.wantsRoute == true { self.preview?.stage = .route }
             } catch {
                 guard !Task.isCancelled, self.preview?.request == request,

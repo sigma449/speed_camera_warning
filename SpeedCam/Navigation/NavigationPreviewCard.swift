@@ -82,7 +82,7 @@ struct NavigationPreviewCard: View {
         } else if let route = preview.route {
             VStack(alignment: .leading, spacing: 8) {
                 // 接成一段文字，放不下時才會整段換行，不會每一項各自斷行
-                Text([Self.distanceText(route.distance), Self.durationText(route.expectedTravelTime), preview.request.mode.routeNote]
+                Text([Self.distanceText(route.distance), Self.durationText(route.expectedTravelTime), preview.routeNote]
                     .compactMap { $0 }
                     .joined(separator: "・"))
                     .font(.headline)
