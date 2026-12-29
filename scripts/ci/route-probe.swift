@@ -157,6 +157,7 @@ func runPlans(cases: [ProbeCase], rules: RouteRules, output: FileHandle) async -
                 }
                 let points = MapItems.coordinates(of: plan.route.polyline)
                 let freeway = rules.freeways.overlap(with: points)
+                let openFreeway = rules.heavyMotorcycleFreeways.overlap(with: points)
                 let restricted = rules.whitePlateRestricted.overlap(with: points)
                 succeeded += 1
                 if plan.warning != nil { warned += 1 }
@@ -166,11 +167,12 @@ func runPlans(cases: [ProbeCase], rules: RouteRules, output: FileHandle) async -
                 record["warning"] = plan.warning?.text ?? ""
                 record["issues"] = plan.issues.map { String(describing: $0) }
                 record["freewayRun"] = freeway.longestRun
+                record["openFreewayCloseRun"] = openFreeway.longestCloseRun
                 record["freewayCloseRun"] = freeway.longestCloseRun
                 record["restrictedCloseRun"] = restricted.longestCloseRun
-                print(String(format: "--- %@：第 %d 次請求第 %d 條，國道貼著 %.0f m（附近 %.0f m），白牌路 %.0f m%@",
+                print(String(format: "--- %@：第 %d 次請求第 %d 條，國道貼著 %.0f m（附近 %.0f m），國道3甲 %.0f m，白牌路 %.0f m%@",
                              mode.displayName, plan.requestIndex + 1, plan.routeIndex + 1,
-                             freeway.longestCloseRun, freeway.longestRun, restricted.longestCloseRun,
+                             freeway.longestCloseRun, freeway.longestRun, openFreeway.longestCloseRun, restricted.longestCloseRun,
                              plan.warning.map { "，提醒：\($0.text)" } ?? ""))
                 log(route: plan.route, index: plan.routeIndex)
             } catch {

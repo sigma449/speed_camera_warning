@@ -21,8 +21,8 @@ final class RouteRulesTests: XCTestCase {
     private var onRestricted: [GeoPoint] { north(5_000, offsetEast: 1_000) }
     private var elsewhere: [GeoPoint] { north(5_000, offsetEast: 2_000) }
 
-    private func facts(_ points: [GeoPoint], highways: Bool = false, tolls: Bool = false) -> RouteFacts {
-        RouteFacts(hasHighways: highways, hasTolls: tolls, points: points)
+    private func facts(_ points: [GeoPoint], highways: Bool = false, tolls: Bool = false, time: Double = 0) -> RouteFacts {
+        RouteFacts(hasHighways: highways, hasTolls: tolls, points: points, travelTime: time)
     }
 
     private typealias Item = (route: String, facts: RouteFacts)
@@ -89,6 +89,29 @@ final class RouteRulesTests: XCTestCase {
         XCTAssertEqual(result.plan.requestIndex, 1)
         XCTAssertNil(result.plan.warning)
         XCTAssertEqual(result.requests.last, RouteRequestOption(avoidHighways: true, avoidTolls: true, alternates: true))
+    }
+
+    /// 開放重機的國道比較快才改走；其他路線照 Apple 的順序，不比時間。
+    func testRedYellowTakesTheOpenFreewayOnlyWhenItIsFaster() async throws {
+        let open = north(5_000, offsetEast: 3_000)
+        let rules = RouteRules(freeways: RoadMatcher(lines: [north(10_000)]),
+                               heavyMotorcycleFreeways: RoadMatcher(lines: [open]), whitePlateRestricted: RoadMatcher(lines: []))
+        func chosen(_ mode: VehicleMode, openTime: Double) async throws -> String {
+            try await plan(mode, using: rules, responses: [[
+                ("平面道路", facts(elsewhere, time: 1_800)),
+                ("比較快的平面道路", facts(elsewhere, time: 600)),
+                ("免費國道", facts(onFreeway, highways: true, time: 300)),
+                ("開放的國道", facts(open, highways: true, tolls: true, time: openTime)),
+            ]]).plan.route
+        }
+        let faster = try await chosen(.motorcycleRedYellow, openTime: 900)
+        XCTAssertEqual(faster, "開放的國道")
+        let slower = try await chosen(.motorcycleRedYellow, openTime: 1_900)
+        XCTAssertEqual(slower, "平面道路")
+        let white = try await chosen(.motorcycleWhite, openTime: 900)
+        XCTAssertEqual(white, "平面道路")
+        // 沒走高速路段卻要收費，不能當成國道3甲的收費
+        XCTAssertEqual(rules.issues(of: facts(open, tolls: true), mode: .motorcycleRedYellow), [.toll])
     }
 
     func testRoadUnderTheFreewayIsNotRejected() async throws {

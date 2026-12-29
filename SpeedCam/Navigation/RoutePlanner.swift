@@ -47,6 +47,6 @@ enum RoutePlanner {
             hasTolls = route.hasTolls
         }
         return RouteFacts(hasHighways: hasHighways, hasTolls: hasTolls,
-                          points: MapItems.coordinates(of: route.polyline))
+                          points: MapItems.coordinates(of: route.polyline), travelTime: route.expectedTravelTime)
     }
 }

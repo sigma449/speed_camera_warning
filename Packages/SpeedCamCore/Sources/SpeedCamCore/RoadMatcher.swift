@@ -11,6 +11,11 @@ public struct RoadLineData: Decodable, Sendable {
     /// 有名稱的主線；國道另帶編號，供指示校正與資料稽核使用。
     public var namedRoads: [NamedRoadLine]
 
+    /// 開放大型重機的國道：國道3甲。
+    public var heavyMotorcycleFreeways: [[GeoPoint]] {
+        namedRoads.filter { $0.freewayRef == "3甲" }.flatMap(\.lines)
+    }
+
     private enum CodingKeys: String, CodingKey {
         case generatedAt, attribution, freeways, whitePlateRestricted, namedRoads
     }

@@ -19,11 +19,14 @@ public struct RouteFacts: Sendable {
     public var hasHighways: Bool
     public var hasTolls: Bool
     public var points: [GeoPoint]
+    /// 預估要開幾秒。
+    public var travelTime: Double
 
-    public init(hasHighways: Bool, hasTolls: Bool, points: [GeoPoint]) {
+    public init(hasHighways: Bool, hasTolls: Bool, points: [GeoPoint], travelTime: Double = 0) {
         self.hasHighways = hasHighways
         self.hasTolls = hasTolls
         self.points = points
+        self.travelTime = travelTime
     }
 }
 
@@ -79,6 +82,8 @@ public enum RoutePlanError: LocalizedError, Equatable {
 /// - 紅黃牌：只避開收費並要多條路線，排除有收費或走國道的路線；都不行才退回避開高速。
 ///   只避開收費時，Apple 仍然會走不收費的國道（例如國 2、國 6），所以要比對線形。
 ///   Apple 的 `highwayPreference` 連快速道路和市區高架也算，不能拿來避開國道。
+///   國道3甲開放 250cc 以上的大型重機、而且不收費，所以可以走（2026-12-29 使用者同意）。Apple 仍然把它標成收費，
+///   要求避開收費時只會排在後面，所以比不走國道的路線快就改用它。
 /// - 白牌：避開高速和收費。Apple 有些高架不算 highway（例如新生高架），所以再比對這些道路。
 ///
 /// 比對線形只看平面座標，分不出高架和正下方的平面道路。所以只有 Apple 標示有高速路段的路線才比對國道：
@@ -87,16 +92,23 @@ public struct RouteRules: Sendable {
     /// 連續貼著線形超過這個長度就算走在上面。實測最短的一段國道是 1.6 km（汐科到南港的國 3）。
     public static let overlapLimit = 800.0
 
+    /// 機車都不能上的國道。
     public let freeways: RoadMatcher
+    /// 開放大型重機的國道（國道3甲）；白牌一樣不能上。
+    public let heavyMotorcycleFreeways: RoadMatcher
     public let whitePlateRestricted: RoadMatcher
 
-    public init(freeways: RoadMatcher, whitePlateRestricted: RoadMatcher) {
+    public init(freeways: RoadMatcher, heavyMotorcycleFreeways: RoadMatcher = RoadMatcher(lines: []),
+                whitePlateRestricted: RoadMatcher) {
         self.freeways = freeways
+        self.heavyMotorcycleFreeways = heavyMotorcycleFreeways
         self.whitePlateRestricted = whitePlateRestricted
     }
 
     public init(data: RoadLineData) {
-        self.init(freeways: RoadMatcher(lines: data.freeways),
+        let open = data.heavyMotorcycleFreeways
+        self.init(freeways: RoadMatcher(lines: data.freeways.filter { !open.contains($0) }),
+                  heavyMotorcycleFreeways: RoadMatcher(lines: open),
                   whitePlateRestricted: RoadMatcher(lines: data.whitePlateRestricted))
     }
 
@@ -121,7 +133,10 @@ public struct RouteRules: Sendable {
         guard mode != .car else { return [] }
         var result: [RouteIssue] = []
         if route.hasHighways {
-            let run = freeways.overlap(with: route.points).longestCloseRun
+            var run = freeways.overlap(with: route.points).longestCloseRun
+            if mode == .motorcycleWhite {
+                run = max(run, heavyMotorcycleFreeways.overlap(with: route.points).longestCloseRun)
+            }
             if run >= Self.overlapLimit { result.append(.freeway(meters: run)) }
         }
         switch mode {
@@ -134,11 +149,17 @@ public struct RouteRules: Sendable {
             let run = whitePlateRestricted.overlap(with: route.points).longestCloseRun
             if run >= Self.overlapLimit { result.append(.restrictedRoad(meters: run)) }
         }
-        if route.hasTolls { result.append(.toll) }
+        // 收費的路就是國道：沒走其他國道、只走了國道3甲，收費就是它的，大型重機免收。
+        if route.hasTolls && !(result.isEmpty && usesHeavyMotorcycleFreeway(route, mode: mode)) { result.append(.toll) }
         return result
     }
 
-    /// 依序送出請求，用第一條符合規則的路線。都不符合就用問題最小的一條並附上提醒。
+    private func usesHeavyMotorcycleFreeway(_ route: RouteFacts, mode: VehicleMode) -> Bool {
+        mode == .motorcycleRedYellow && route.hasHighways
+            && heavyMotorcycleFreeways.overlap(with: route.points).longestCloseRun >= Self.overlapLimit
+    }
+
+    /// 依序送出請求，用第一條符合規則的路線；同一次回傳裡有更快、走國道3甲的就用那條（只有紅黃牌）。都不符合就用問題最小的一條並附上提醒。
     /// `fetch` 回傳的路線順序就是 Apple 建議的順序。
     public func plan<Route>(mode: VehicleMode,
                             fetch: (RouteRequestOption) async throws -> [(route: Route, facts: RouteFacts)])
@@ -154,17 +175,25 @@ public struct RouteRules: Sendable {
                 lastError = error
                 continue
             }
+            var usable: (plan: RoutePlan<Route>, time: Double)?
             for (routeIndex, item) in routes.enumerated() {
                 let found = issues(of: item.facts, mode: mode)
                 var plan = RoutePlan(route: item.route, warning: nil, requestIndex: requestIndex,
                                      routeIndex: routeIndex, issues: found)
-                if found.isEmpty { return plan }
+                if found.isEmpty {
+                    let time = item.facts.travelTime
+                    if usable == nil || (time < usable!.time && usesHeavyMotorcycleFreeway(item.facts, mode: mode)) {
+                        usable = (plan, time)
+                    }
+                    continue
+                }
                 plan.warning = Self.warning(for: found)
                 let score = Self.score(found)
                 if best == nil || score.lexicographicallyPrecedes(best!.score) {
                     best = (plan, score)
                 }
             }
+            if let usable { return usable.plan }
         }
         if let best { return best.plan }
         throw lastError ?? RoutePlanError.noRoute

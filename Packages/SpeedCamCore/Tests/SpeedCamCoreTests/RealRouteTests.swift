@@ -9,10 +9,11 @@ final class RealRouteTests: XCTestCase {
         let hasHighways: Bool
         let hasTolls: Bool
         let points: [[Double]]
+        let time: Double?
 
         var facts: RouteFacts {
             RouteFacts(hasHighways: hasHighways, hasTolls: hasTolls,
-                       points: points.map { GeoPoint(lat: $0[0], lon: $0[1]) })
+                       points: points.map { GeoPoint(lat: $0[0], lon: $0[1]) }, travelTime: time ?? 0)
         }
     }
 
@@ -65,6 +66,25 @@ final class RealRouteTests: XCTestCase {
             XCTAssertTrue(facts.hasHighways, label)
             XCTAssertEqual(rules.issues(of: facts, mode: .motorcycleRedYellow), [], label)
         }
+    }
+
+    /// 國道3甲開放大型重機而且免收費（2026-12-29 使用者同意放行）；Apple 標成收費，白牌仍然不能走。
+    func testRedYellowUsesFreeway3A() async throws {
+        let rules = try rules()
+        XCTAssertFalse(rules.heavyMotorcycleFreeways.isEmpty)
+        let open = try route("國道3甲"), surface = try route("深坑到辛亥路不走國道")
+        XCTAssertTrue(open.hasTolls)
+        XCTAssertEqual(rules.issues(of: open, mode: .motorcycleRedYellow), [])
+        XCTAssertTrue(isFreeway(rules.issues(of: open, mode: .motorcycleWhite)))
+
+        let plan = try await rules.plan(mode: .motorcycleRedYellow) { _ in [("平面", surface), ("國道3甲", open)] }
+        XCTAssertEqual(plan.route, "國道3甲")
+        XCTAssertNil(plan.warning)
+
+        // 後面接國道5號就不行，收費也照樣算
+        let further = rules.issues(of: try route("國道3甲接國5"), mode: .motorcycleRedYellow)
+        XCTAssertTrue(isFreeway(further))
+        XCTAssertTrue(further.contains(.toll))
     }
 
     func testRoadsNextToFreewaysAreNotFreeways() throws {
