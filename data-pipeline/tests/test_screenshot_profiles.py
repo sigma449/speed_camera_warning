@@ -28,8 +28,9 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
         assert not any("-route-" in path.name or "3d" in path.name for path in images)
         assert not any(path.name == demo_speed or path.name.startswith(f"{speed_prefix}-") for path in images)
     elif profile == "full":
-        # 2026-12-28：最大傾角 9 張、設定主畫面的行車紀錄開關 2 張
-        assert len(images) == (152 if ios15 else 197)
+        # 2026-12-28：最大傾角 9 張、設定主畫面的行車紀錄開關 2 張；2026-12-29：走國道3甲的預覽 1 張
+        assert len(images) == (153 if ios15 else 198)
+        assert (tmp_path / "screenshots" / ("ios15-12b-preview-freeway-3a.png" if ios15 else "19b-preview-freeway-3a.png")).exists()
         checked = (tmp_path / "screenshots" / "launch" / "times.csv").read_text(encoding="utf-8").splitlines()[1:]
         launches = json.loads((tmp_path / "sim-state.json").read_text())["launches"]
         if not ios15:  # iOS 26 的搜尋壓測自己啟動 App，另有完成檢查
