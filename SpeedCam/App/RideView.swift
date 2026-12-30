@@ -71,6 +71,15 @@ enum RideLean {
     case failed(String)
 }
 
+/// 摘要裡的「回放這趟」。
+enum RideReplayButtonState {
+    /// 沒有可以回放的路線（定位點太少、整趟沒有移動）。
+    case hidden
+    /// 還在讀路線、算傾角。
+    case preparing
+    case ready(() -> Void)
+}
+
 enum LeanSide: Hashable {
     case left, right
 
@@ -105,6 +114,7 @@ struct RideDetailView: View {
     var expressways: RideExpressways = .computing
     var lean: RideLean = .hidden
     var colors: RideRouteColors = .defaultValue
+    var replay: RideReplayButtonState = .hidden
     /// 只給 CI 截圖：一打開就捲到這一塊。
     var initialBlock: Block?
     /// 只給 CI 截圖：一打開就像點了清單的這一項。
@@ -157,6 +167,7 @@ struct RideDetailView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Text(Self.dates.string(from: summary.start, to: summary.end))
                             .font(.subheadline)
+                        replayButton
                         topSpeed
                         grid(columns: 2) {
                             cell("總時間", RideLog.clock(summary.duration))
@@ -183,6 +194,30 @@ struct RideDetailView: View {
                     DispatchQueue.main.async { proxy.scrollTo(initialBlock, anchor: .top) }
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var replayButton: some View {
+        switch replay {
+        case .hidden:
+            EmptyView()
+        case .preparing:
+            HStack(spacing: 8) {
+                ProgressView()
+                Text("正在準備回放")
+            }
+            .font(.subheadline)
+            .frame(maxWidth: .infinity, minHeight: 48)
+        case .ready(let action):
+            Button(action: action) {
+                Label("回放這趟", systemImage: "play.fill")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 12))
+                    .foregroundStyle(.black)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("看每一刻的車速和傾角")
         }
     }
 
@@ -522,13 +557,28 @@ struct RideDetailScreen: View {
     @State private var expressways = RideExpressways.computing
     @State private var lean = RideLean.computing
     @State private var errorMessage: String?
+    @State private var replay: RideReplay?
+    @State private var isPreparing = true
+    @State private var isReplaying = false
 
     private var isMotorcycle: Bool { entry.summary.vehicle?.isMotorcycle == true }
+    private var isMapDark: Bool { MapBaseStyle.resolved(stored: mapStyle).isDark(daylight: isDaylight) }
+    private var leanAnalysis: LeanAnalysis? {
+        if case .done(let analysis) = lean { return analysis }
+        return nil
+    }
 
     var body: some View {
-        RideDetailView(summary: entry.summary, points: points,
-                       isMapDark: MapBaseStyle.resolved(stored: mapStyle).isDark(daylight: isDaylight),
-                       expressways: expressways, lean: isMotorcycle ? lean : .hidden, colors: colors)
+        RideDetailView(summary: entry.summary, points: points, isMapDark: isMapDark,
+                       expressways: expressways, lean: isMotorcycle ? lean : .hidden, colors: colors,
+                       replay: isPreparing ? .preparing : replay == nil ? .hidden : .ready { isReplaying = true })
+            .fullScreenCover(isPresented: $isReplaying) {
+                if let replay {
+                    RideReplayView(model: RideReplayModel(replay: replay, lean: leanAnalysis), isMapDark: isMapDark) {
+                        isReplaying = false
+                    }
+                }
+            }
             .navigationTitle("路線記錄")
             .navigationBarTitleDisplayMode(.inline)
             .task {
@@ -547,6 +597,8 @@ struct RideDetailScreen: View {
                         lean = .failed(error.localizedDescription)
                     }
                 }
+                if let points { replay = RideReplay(points: points, lean: leanAnalysis?.track) }
+                isPreparing = false
                 // 舊紀錄或判斷方法更新後第一次打開才算，算完存進摘要，下次直接顯示
                 do {
                     let analysis = try await recorder.expressways(for: entry)
@@ -1006,6 +1058,18 @@ struct RideGalleryView: View {
     private static let demoLean = LeanAnalysis(method: .gyroscope, left: demoPeak(7, 38, 48), right: demoPeak(6, 41, 52))
 
     var body: some View {
+        Group {
+            if Self.scenario.hasPrefix("replay") {
+                RideReplayGallery(scenario: Self.scenario)
+            } else {
+                pages
+            }
+        }
+        .frame(maxWidth: 375)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var pages: some View {
         AdaptiveNavigationStack {
             switch Self.scenario {
             case "recording": mainScreen
@@ -1030,8 +1094,6 @@ struct RideGalleryView: View {
             default: Text("無效的路線記錄 gallery 情境：\(Self.scenario)")
             }
         }
-        .frame(maxWidth: 375)
-        .frame(maxWidth: .infinity)
     }
 
     /// 最大傾角：固定、點右彎、口袋（點左彎、深色地圖）、部分在口袋、只有一側、沒有彎、計算中。
@@ -1060,7 +1122,7 @@ struct RideGalleryView: View {
                         isMapDark: Bool = false, focus: RideFocus? = nil) -> some View {
         let block: RideDetailView.Block = Self.scenario.hasPrefix("lean") ? .lean : .expressways
         return RideDetailView(summary: Self.samples[0].summary, points: Self.demoPoints, isMapDark: isMapDark,
-                              expressways: expressways, lean: lean, colors: colors,
+                              expressways: expressways, lean: lean, colors: colors, replay: .ready {},
                               initialBlock: Self.scrollToMiddle ? block : nil, initialFocus: focus)
             .navigationTitle("路線記錄")
             .navigationBarTitleDisplayMode(.inline)

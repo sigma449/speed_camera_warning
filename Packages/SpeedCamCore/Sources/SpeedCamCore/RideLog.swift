@@ -170,29 +170,46 @@ public struct RideStatistics: Sendable {
             recent = [point]
             return
         }
-        let interval = point.time.timeIntervalSince(last.time)
-        guard interval > 0 else { return }
-        let step = GeoMath.distance(last.point, point.point)
-        let continuous = interval <= Self.maximumInterval
-        let rolling = max(last.speedMps, point.speedMps) >= Self.movingMps
-        if continuous {
-            // 停等時定位會漂移，兩點都幾乎不動就不算。
-            if rolling {
-                distance += step
-                moving += interval
-            }
-        } else if rolling || step > max(100, last.accuracy + point.accuracy) {
-            // 隧道等失聯後補上直線距離；前後都停著、只差幾十公尺是漂移。
-            distance += step
-            if step / interval >= Self.movingMps { moving += interval }
-        }
-        // 最高車速要有相鄰的點佐證，避免單點跳動。
-        if continuous, abs(point.speedMps - last.speedMps) <= SpeedUnit.mps(fromKmh: 15) {
-            maxSpeed = max(maxSpeed, last.speedMps, point.speedMps)
-        }
+        guard point.time > last.time else { return }
+        let step = Self.step(from: last, to: point)
+        distance += step.distance
+        if step.isMoving { moving += point.time.timeIntervalSince(last.time) }
+        if step.confirmsSpeed { maxSpeed = max(maxSpeed, last.speedMps, point.speedMps) }
         recent.append(point)
         if recent.count > 3 { recent.removeFirst() }
         if recent.count == 3 { addForces(recent[0], recent[1], recent[2]) }
+    }
+
+    /// 相鄰兩點之間；回放用同一套規則，里程和最高車速才會和摘要一樣。
+    struct Step {
+        var distance = 0.0
+        /// 算進行進時間。
+        var isMoving = false
+        /// 定位沒有中斷。
+        var isContinuous: Bool
+        /// 最高車速要有相鄰的點佐證，避免單點跳動。
+        var confirmsSpeed: Bool
+    }
+
+    static func step(from last: RidePoint, to point: RidePoint) -> Step {
+        let interval = point.time.timeIntervalSince(last.time)
+        let distance = GeoMath.distance(last.point, point.point)
+        let continuous = interval <= maximumInterval
+        let rolling = max(last.speedMps, point.speedMps) >= movingMps
+        var step = Step(isContinuous: continuous,
+                        confirmsSpeed: continuous && abs(point.speedMps - last.speedMps) <= SpeedUnit.mps(fromKmh: 15))
+        if continuous {
+            // 停等時定位會漂移，兩點都幾乎不動就不算。
+            if rolling {
+                step.distance = distance
+                step.isMoving = true
+            }
+        } else if rolling || distance > max(100, last.accuracy + point.accuracy) {
+            // 隧道等失聯後補上直線距離；前後都停著、只差幾十公尺是漂移。
+            step.distance = distance
+            step.isMoving = distance / interval >= movingMps
+        }
+        return step
     }
 
     private mutating func addForces(_ a: RidePoint, _ m: RidePoint, _ b: RidePoint) {

@@ -77,6 +77,24 @@ final class LeanParityTests: XCTestCase {
             }
             check(result.analysis.left, c.expected.left, delay: result.delay, "\(c.name) 左")
             check(result.analysis.right, c.expected.right, delay: result.delay, "\(c.name) 右")
+            try checkTrack(result.analysis, points: points, c.name)
+        }
+    }
+
+    /// 每秒一筆的傾角：涵蓋整趟，最大的那一秒和摘要相同，其他都不會更大。
+    private func checkTrack(_ analysis: LeanAnalysis, points: [RidePoint], _ name: String) throws {
+        let track = try XCTUnwrap(analysis.track, name)
+        XCTAssertLessThanOrEqual(track.start, points[0].time, name)
+        XCTAssertGreaterThanOrEqual(track.start.addingTimeInterval(Double(track.count)), points[points.count - 1].time, name)
+        let all = (0..<track.count).compactMap { track[$0] }
+        XCTAssertGreaterThan(all.count, 10, name)
+        for (peak, side) in [(analysis.left, -1.0), (analysis.right, 1.0)] {
+            guard let peak else { continue }
+            let second = Int((peak.time.timeIntervalSince1970 - track.start.timeIntervalSince1970).rounded())
+            let stored = try XCTUnwrap(track[second], name)
+            XCTAssertEqual(stored.degrees * side, peak.degrees, accuracy: 0.51, name)
+            XCTAssertEqual(stored.isEstimate, peak.isEstimate, name)
+            XCTAssertLessThanOrEqual(try XCTUnwrap(all.map { $0.degrees * side }.max()), peak.degrees.rounded(), name)
         }
     }
 
@@ -279,14 +297,18 @@ final class LeanEstimatorTests: XCTestCase {
         XCTAssertEqual(result.right?.isEstimate, true)
     }
 
-    func testStraightRideHasNoPeak() {
+    func testStraightRideHasNoPeak() throws {
         var r = Ride()
         r.straight(8, to: 16)
         r.straight(40, to: 20)
         r.corner(6, seconds: 8)
         r.straight(20, to: 15)
         let result = LeanEstimator.analyse(points: points(r), motion: motion(r))
-        XCTAssertEqual(result, LeanAnalysis(method: .gyroscope, left: nil, right: nil))
+        XCTAssertEqual(result.method, .gyroscope)
+        XCTAssertNil(result.left)
+        XCTAssertNil(result.right)
+        let track = try XCTUnwrap(result.track)
+        XCTAssertTrue((0..<track.count).allSatisfy { abs(track[$0]?.degrees ?? 0) <= 10 })
     }
 
     func testTurningHandlebarsWhileStoppedIsNotALean() {

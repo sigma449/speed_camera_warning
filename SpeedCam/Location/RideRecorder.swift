@@ -207,12 +207,12 @@ final class RideRecorder {
         try await reading { try self.leanAnalysis(for: entry.url, summary: entry.summary) }
     }
 
-    /// 在 reader 上執行。原始資料已經清掉時，舊版算的結果照用，不改用 GPS 重算。
+    /// 在 reader 上執行。原始資料已經清掉時，舊版算的結果照用，不改用 GPS 重算；本來就只用 GPS 的可以重算。
     private func leanAnalysis(for csv: URL, summary fallback: RideSummary) throws -> LeanAnalysis? {
         var summary = (try? storedSummary(for: csv)) ?? fallback
         guard summary.vehicle?.isMotorcycle == true else { return nil }
         let hasMotion = fm.fileExists(atPath: motionURL(csv).path)
-        if let done = summary.lean, done.isCurrent || !hasMotion { return done }
+        if let done = summary.lean, done.isCurrent || (!hasMotion && done.method != .noSensor) { return done }
         let motion = try hasMotion ? MotionLog.decode(Data(contentsOf: motionURL(csv))) : nil
         let points = RideLog.points(from: try String(contentsOf: csv, encoding: .utf8))
         let analysis = LeanEstimator.analyse(points: points, motion: motion?.samples ?? [])

@@ -103,6 +103,9 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
   **最大傾角（2026-12-28 使用者看設計圖選定）**：只有機車模式，摘要在四格數字下面、快速道路・高架上面，「向左／向右」各一格，點一下地圖放大到那個彎（圓點旁寫「右 41°・52 km/h」）；汽車不顯示也不讀陀螺儀，舊紀錄沒有存車種、不補算。**沒有設定、沒有手動切換**：以固定為主用陀螺儀，偵測到可能放口袋的那幾段改用 GPS、數字前寫「約」；騎完才算，中途裝上手機架也分得開。沒有真的偵測到就不寫「口袋」（太短／沒資料另有說法）。
   `MotionRecorder` 整個 App 只用一個 `CMMotionManager`（100 Hz、不用權限），只在「機車且（記錄路線或行車紀錄巡航中）」才開；原始資料存同名 `.motion`（檔頭有車種，App 中途被結束也算得出來），寫失敗只停這個檔；只留最近 10 趟，清掉前先算好存進摘要 JSON（`LeanAnalysis.version` 變了且原始資料還在才重算）。
   Core `LeanEstimator`：直行的重力＝上、加減速與側傾方向＝前，不必歸零；側傾轉速積分＋「車速×轉向速度」互補濾波，超過 15° 要 GPS 同側佐證，低於 10° 不列，未滿 20 km/h 不算。固定／口袋看過彎、停車、每次坐回去時手機有沒有自己動，以及和 GPS 差多少；**門檻全由模擬調出（`build\stage-lean`，未進 repo），還沒有實車陀螺儀資料**。模擬：手機架每個彎誤差約 ±2°；幾乎不動的口袋分不出來，但那時陀螺儀也一樣準。改算法要重產 `lean_parity.json`（合成騎乘，不放使用者路線）。
+  **回放（2026-12-30 使用者看設計圖選定）**：摘要最上面「回放這趟」開整頁（`RideReplayView`）：上面地圖、下面車速與傾角兩條曲線（傾角往上是左、往下是右），在曲線上左右拖看任一刻；播放 10／30／60 倍、倒退10秒，「最快」「左」「右」直接跳過去。舊紀錄也能看車速。
+  路線與車速曲線用同一套漸層：青→藍→紫→桃紅（`RideSpeedColor`），以這趟最快為準（最少當40 km/h）；不用綠黃紅（會和超速、接近混淆），桃紅不代表超速，不標超速（沒有每條路的速限）。騎士圖案是使用者選的第5版（`RiderDial`：上半身往彎內、內側膝蓋打開），5°以內寫「直立」，GPS估計的寫「約」。
+  Core `RideReplay` 把停等縮成最多3秒，里程、最高車速和 `RideStatistics` 共用同一套規則；失聯的路段沒有車速、曲線斷開、地圖畫灰色虛線。傾角每秒一筆存在摘要的 `LeanTrack`（一筆一個位元組，`LeanAnalysis` 第2版），原始 `.motion` 已清掉的舊紀錄只有最大傾角、回放沒有傾角；汽車只有車速。
   最高車速須相鄰點（≤2.6秒、差≤15 km/h）佐證；行進時間與距離同一門檻（任一點≥1 m/s），停等與停著失聯的漂移不算。**G 值由 GPS 車速變化／車速×轉向速度推算、約3秒平均、標「估計」**，不用加速度計（傾角另用陀螺儀，見上）；相鄰點變化＞1.2 G 視為 GPS 跳動不採用；12/5–6 兩機同趟最大值（加速／煞車／過彎）0.43／0.31／0.70 對 0.38／0.31／0.63、0.51／0.36／0.77 對 0.48／0.34／0.77。瞬間急煞會偏低，未用真正的 G 感測器核對。
 - **測速頁（2026-12-15 使用者看設計圖選定）**：不畫地圖的整頁，巡航中點地圖左下車速膠囊進、頁內「地圖」回；不存檔，打開 App 一律先進地圖，只做直式。切換只換畫面，巡航／導航／語音／記錄不動；地圖在測速頁不掛載，回來直接回到目前位置。
   **目前車速固定在螢幕正中央，任何狀態都不能移動**；「超速！」在正上方、速限牌在正下方的固定位置；上半部不加外框：圖示＋類型・高架／平面＋地址（或取締項目）、距離或區間倒數、剩餘距離條；區間的均速／剩餘在副標、建議時速用綠／橘字不用色塊；超速整頁紅。導航中不顯示下一個轉彎，只聽語音。
@@ -163,7 +166,7 @@ CarPlay 畫地圖須逐向導航、一App一類。iOS26 Live Activity免 entitle
 - `-galleryBeepInterval min|default|max|distances`：正式嗶聲滑桿的0.5／5／10秒、近距頂到上限的「提醒距離」，純記憶體設定示例，375pt一般／放大字，iOS15也拍，不讀寫個人偏好。
 - `-galleryTripLog list|empty|recording|settings`：行車紀錄清單頁／設定主畫面的開關記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `TripLogs`。
 - `-gallerySpeedPage cruise|parked|ahead|camera|overspeed|section|section-fast|zero|approach|tech|stopped|motion-settings`：測速頁各狀態／動畫設定，可加 `-speedMotion road|sides|stars|off`；`-galleryControls idle|more`：下排按鈕平常／記錄中／導航超速／沒巡航，及更多選單／選車種。皆375pt記憶體示例，iOS15也拍；`-speedPage`（可配 `-demo`）直接進正式測速頁。
-- `-galleryRide recording|summary|list|empty|settings`：路線記錄中（淺灰底模擬淺色地圖）／摘要／清單／設定區塊記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `Rides`；`summary|summary-blue|summary-gps|summary-selected|summary-dark|summary-computing|summary-none` 加 `-galleryMiddle` 捲到快速道路・高架（分色／整條藍／只用 GPS／點一段放大／深色地圖／計算中／沒有走）；`lean|lean-selected|lean-pocket|lean-mixed|lean-one-side|lean-none|lean-computing` 加 `-galleryMiddle` 捲到最大傾角（固定／點右彎／口袋且點左彎／部分口袋／只有一側／沒有彎／計算中）。
+- `-galleryRide recording|summary|list|empty|settings`：路線記錄中（淺灰底模擬淺色地圖）／摘要／清單／設定區塊記憶體示例，375pt一般／放大字，iOS15也拍，不讀寫 `Rides`；`summary|summary-blue|summary-gps|summary-selected|summary-dark|summary-computing|summary-none` 加 `-galleryMiddle` 捲到快速道路・高架（分色／整條藍／只用 GPS／點一段放大／深色地圖／計算中／沒有走）；`replay|replay-fast|replay-right|replay-pocket|replay-car|replay-tunnel|replay-dark` 回放頁（播到一半／最快／右彎／口袋估計／汽車／收不到定位／深色地圖）；`lean|lean-selected|lean-pocket|lean-mixed|lean-one-side|lean-none|lean-computing` 加 `-galleryMiddle` 捲到最大傾角（固定／點右彎／口袋且點左彎／部分口袋／只有一側／沒有彎／計算中）。
 - `-gallerySavedPlaces search|assign|card|card-menu|settings|rename|banner-style`：常用地點搜尋／指定／選點卡星號與選單／管理／改名及A／B設定，記憶體示例、不讀寫個人地點或偏好；375pt一般／放大字，iOS15也拍。
 - `-switchPages 秒數`：測速頁和地圖一直互換，只給 CI 量記憶體（`docs\CI.md`「CPU 與記憶體」）。
 - `-speechProbe all|app|cutoff|restart|reuseWord|reuseCut`：導航念到一半插播緊急語音，結果只寫 log，只給 CI 用（`docs\CI.md`「語音插播」）。

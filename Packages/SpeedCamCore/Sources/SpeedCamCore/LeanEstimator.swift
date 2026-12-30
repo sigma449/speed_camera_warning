@@ -3,7 +3,8 @@ import Foundation
 /// 一趟的最大傾角（只有機車才算），存在路線記錄的摘要 JSON 裡。
 public struct LeanAnalysis: Codable, Equatable, Sendable {
     /// 算法或門檻改了就加一；原始感測器資料還在的紀錄會重算。
-    public static let currentVersion = 1
+    /// 2：加上每秒一筆的傾角（回放用），最大傾角的算法沒變。
+    public static let currentVersion = 2
 
     /// 數字怎麼來的，畫面照這個說明。
     public enum Method: String, Codable, Sendable {
@@ -46,15 +47,66 @@ public struct LeanAnalysis: Codable, Equatable, Sendable {
     /// nil 表示那一側沒有明顯的彎。
     public var left: Peak?
     public var right: Peak?
+    /// 每秒一筆，回放用；第 1 版算的結果沒有。
+    public var track: LeanTrack?
 
-    public init(version: Int = LeanAnalysis.currentVersion, method: Method, left: Peak?, right: Peak?) {
+    public init(version: Int = LeanAnalysis.currentVersion, method: Method, left: Peak?, right: Peak?, track: LeanTrack? = nil) {
         self.version = version
         self.method = method
         self.left = left
         self.right = right
+        self.track = track
     }
 
     public var isCurrent: Bool { version == Self.currentVersion }
+}
+
+/// 整趟每秒一筆的傾角，跟著摘要存；一筆一個位元組，兩小時約 7 KB。
+public struct LeanTrack: Codable, Equatable, Sendable {
+    public struct Value: Equatable, Sendable {
+        /// 右傾為正。
+        public var degrees: Double
+        /// 由 GPS 估計，畫面要寫「約」。
+        public var isEstimate: Bool
+
+        public init(degrees: Double, isEstimate: Bool) {
+            self.degrees = degrees
+            self.isEstimate = isEstimate
+        }
+    }
+
+    /// 第一筆的時間，整秒。
+    public private(set) var start: Date
+    /// 低 7 位是角度＋64，最高位 1 表示 GPS 估計；255 是沒有值（停著、低速、收不到定位）。
+    private var samples: Data
+    private static let missing: UInt8 = 255
+
+    public init(start: Date, values: [Value?]) {
+        self.start = start
+        samples = Data(values.map { value -> UInt8 in
+            guard let value, value.degrees.isFinite else { return Self.missing }
+            let degrees = UInt8(max(-63, min(62, value.degrees.rounded())) + 64)
+            return value.isEstimate ? degrees | 0x80 : degrees
+        })
+    }
+
+    public var count: Int { samples.count }
+
+    public subscript(second: Int) -> Value? {
+        guard second >= 0, second < samples.count else { return nil }
+        let byte = samples[samples.startIndex + second]
+        guard byte != Self.missing else { return nil }
+        return Value(degrees: Double(byte & 0x7F) - 64, isEstimate: byte & 0x80 != 0)
+    }
+
+    /// 前後兩秒內插；只有一邊有值時，用離得比較近的那一秒。
+    public func value(at time: Date) -> Value? {
+        let x = time.timeIntervalSince(start)
+        guard x > -1, x < Double(samples.count) else { return nil }
+        let second = Int(x.rounded(.down)), f = x - x.rounded(.down)
+        guard let a = self[second], let b = self[second + 1] else { return self[Int(x.rounded())] }
+        return Value(degrees: a.degrees + (b.degrees - a.degrees) * f, isEstimate: f < 0.5 ? a.isEstimate : b.isEstimate)
+    }
 }
 
 /// 騎完之後算傾角：手機固定在車上用陀螺儀，偵測到可能放口袋的那幾段改用 GPS（2026-12-28 使用者選定）。
@@ -135,9 +187,7 @@ public enum LeanEstimator {
         let motion = motion.filter { $0.time >= start.addingTimeInterval(-60) && $0.time <= end.addingTimeInterval(60) }
         guard motion.count >= 10, points.count >= 3 else {
             let estimate = smoothed(track.lean)
-            return Result(origin: origin, analysis: LeanAnalysis(
-                method: .noSensor, left: peak(side: -1, gyroscope: [], estimate: estimate, points: points, track: track),
-                right: peak(side: 1, gyroscope: [], estimate: estimate, points: points, track: track)))
+            return Result(origin: origin, analysis: analysis(.noSensor, gyroscope: [], estimate: estimate, points: points, track: track))
         }
         return Calculation(points: points, track: track, motion: motion, origin: origin).result()
     }
@@ -149,6 +199,44 @@ public enum LeanEstimator {
         var time: Double
         var lean: Double
         var speed: Double
+    }
+
+    static func analysis(_ method: LeanAnalysis.Method, gyroscope: [Reading], estimate: [Double], points: [RidePoint],
+                         track: Track) -> LeanAnalysis {
+        let left = peak(side: -1, gyroscope: gyroscope, estimate: estimate, points: points, track: track)
+        let right = peak(side: 1, gyroscope: gyroscope, estimate: estimate, points: points, track: track)
+        return LeanAnalysis(method: method, left: left, right: right,
+                            track: timeline(gyroscope: gyroscope, estimate: estimate, track: track, left: left, right: right))
+    }
+
+    /// 每秒一筆：有陀螺儀就取最接近整秒的那一刻，沒有才用 GPS。
+    /// 最大的那一秒改放最大值，回放跳過去時數字才和摘要一樣。
+    static func timeline(gyroscope: [Reading], estimate: [Double], track: Track,
+                         left: LeanAnalysis.Peak?, right: LeanAnalysis.Peak?) -> LeanTrack? {
+        guard let first = track.time.first, let last = track.time.last, last - first <= 86_400 else { return nil }
+        let base = first.rounded(.down)
+        var values = [LeanTrack.Value?](repeating: nil, count: Int(last.rounded(.up) - base) + 1)
+        func slot(_ time: Double) -> Int? {
+            let i = Int((time - base).rounded())
+            return values.indices.contains(i) ? i : nil
+        }
+        for i in estimate.indices where estimate[i].isFinite {
+            guard let s = slot(track.time[i]) else { continue }
+            values[s] = LeanTrack.Value(degrees: GeoMath.deg(estimate[i]), isEstimate: true)
+        }
+        var nearest = [Double](repeating: .infinity, count: values.count)
+        for r in gyroscope where r.lean.isFinite {
+            guard let s = slot(r.time) else { continue }
+            let offset = abs(r.time - r.time.rounded())
+            guard offset < nearest[s] else { continue }
+            nearest[s] = offset
+            values[s] = LeanTrack.Value(degrees: GeoMath.deg(r.lean), isEstimate: false)
+        }
+        for (peak, side) in [(left, -1.0), (right, 1.0)] {
+            guard let peak, let s = slot(peak.time.timeIntervalSince1970 - track.origin) else { continue }
+            values[s] = LeanTrack.Value(degrees: side * peak.degrees, isEstimate: peak.isEstimate)
+        }
+        return LeanTrack(start: Date(timeIntervalSince1970: track.origin + base), values: values)
     }
 
     /// 左（side = −1）或右（1）最大的一刻；太小就沒有。
@@ -458,11 +546,8 @@ private extension LeanEstimator {
             } else {
                 method = used.short > 0 && used.short >= used.missing ? .tooShort : .noSensor
             }
-            func peak(_ side: Double) -> LeanAnalysis.Peak? {
-                LeanEstimator.peak(side: side, gyroscope: readings, estimate: estimate, points: points, track: track)
-            }
             return Result(origin: origin, delay: delay, stages: stages, lean: lean,
-                          analysis: LeanAnalysis(method: method, left: peak(-1), right: peak(1)))
+                          analysis: LeanEstimator.analysis(method, gyroscope: readings, estimate: estimate, points: points, track: track))
         }
 
         // MARK: 一種安裝狀態

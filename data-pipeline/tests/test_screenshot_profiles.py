@@ -28,8 +28,9 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
         assert not any("-route-" in path.name or "3d" in path.name for path in images)
         assert not any(path.name == demo_speed or path.name.startswith(f"{speed_prefix}-") for path in images)
     elif profile == "full":
-        # 2026-12-28：最大傾角 9 張、設定主畫面的行車紀錄開關 2 張；2026-12-29：走國道3甲的預覽 1 張
-        assert len(images) == (153 if ios15 else 198)
+        # 2026-12-28：最大傾角 9 張、設定主畫面的行車紀錄開關 2 張；2026-12-29：走國道3甲的預覽 1 張；
+        # 2026-12-30：路線回放 8 張
+        assert len(images) == (161 if ios15 else 206)
         assert (tmp_path / "screenshots" / ("ios15-12b-preview-freeway-3a.png" if ios15 else "19b-preview-freeway-3a.png")).exists()
         checked = (tmp_path / "screenshots" / "launch" / "times.csv").read_text(encoding="utf-8").splitlines()[1:]
         launches = json.loads((tmp_path / "sim-state.json").read_text())["launches"]
@@ -73,6 +74,11 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
             *(f"{ride_prefix}-lean{state}-middle-normal-375.png"
               for state in ("", "-selected", "-pocket", "-mixed", "-one-side", "-none", "-computing")),
             *(f"{ride_prefix}-lean{state}-middle-large-text-375.png" for state in ("-pocket", "-mixed")),
+        }
+        assert {path.name for path in images if path.name.startswith(f"{ride_prefix}-replay")} == {
+            *(f"{ride_prefix}-replay{state}-normal-375.png"
+              for state in ("", "-fast", "-right", "-pocket", "-car", "-tunnel", "-dark")),
+            f"{ride_prefix}-replay-pocket-large-text-375.png",
         }
         assert not any(path.name.startswith(f"{ride_prefix}-button-") for path in images)
         normal_speed = ("cruise", "parked", "camera", "overspeed", "section", "section-fast", "zero", "approach", "tech", "stopped",

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 路線記錄（使用者按「記錄」）示例只用記憶體，不啟動巡航。
 capture_rides() {
-  local prefix="$1" text scenario size leans
+  local prefix="$1" text scenario size leans replays
   for text in normal large-text; do
     size=large
     if [[ "${text}" == large-text ]]; then size=accessibility-large; fi
@@ -28,6 +28,14 @@ capture_rides() {
       launch_app -autoStartCruise NO -gallery -galleryRide "${scenario}" -galleryMiddle
       sleep 3
       shot "${prefix}-${scenario}-middle-${text}-375"
+    done
+    # 回放（2026-12-30）：播到一半／最快／右彎／口袋估計／汽車／收不到定位／深色地圖；放大字只拍字最多的一種
+    replays=(replay replay-fast replay-right replay-pocket replay-car replay-tunnel replay-dark)
+    if [[ "${text}" == large-text ]]; then replays=(replay-pocket); fi
+    for scenario in "${replays[@]}"; do
+      launch_app -autoStartCruise NO -gallery -galleryRide "${scenario}"
+      sleep 3
+      shot "${prefix}-${scenario}-${text}-375"
     done
   done
   if ! xcrun simctl ui "${UDID}" content_size large; then
