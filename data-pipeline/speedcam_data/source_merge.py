@@ -92,6 +92,18 @@ def unknown_direction(camera: Camera) -> bool:
     return camera.heading is None and camera.axis is None
 
 
+def same_spot(old: Camera, new: Camera, distance: float) -> bool:
+    """同一處、同速限的測速設備，一邊寫了方向、另一邊只寫「雙向」或「往市府方向」讀不出來。
+
+    這是同一支設備的兩份公告（桃園 7320 與 178168），分開列會連報兩次。合併後不採用有寫的那個方向，
+    維持方向未知，兩邊來車都提醒。
+    """
+    return (distance <= 30 and unknown_direction(old) and not unknown_direction(new)
+            and old.source != "osm" and new.source != "osm" and old.type != "section" and _same_kind(old, new)
+            and old.enforces_speed and new.enforces_speed
+            and old.speedLimit is not None and old.speedLimit == new.speedLimit)
+
+
 def _address(camera: Camera) -> str:
     text = unicodedata.normalize("NFKC", camera.address).replace("臺", "台")
     for prefix in (camera.city, camera.district):
@@ -166,6 +178,8 @@ def merge_sources(base: list[Camera], additions: list[Camera], report: SourceRep
                    if _same_kind(old, new) and direction_matches(old, new)
                    and (distance <= (150 if new.type == "mobile" else 5 if source == old.source == "osm" else radius)
                         or source != "osm" and distance <= 300 and _same_address(old, new))]
+        matches = matches or [(old, distance) for old, distance in nearby
+                              if new.type not in ("mobile", "noise") and same_spot(old, new, distance)]
         # OSM 沒有方向時只作距離重疊，不能冒稱已驗證同行向；不另造一支重複相機。
         uncertain = [(old, distance) for old, distance in nearby
                      if new.source == "osm" and old.source != "osm" and _same_kind(old, new)

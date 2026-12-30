@@ -270,6 +270,13 @@ def _located_camera(source, kind, city, district, address, key, geocoder, report
 def _source_direction(text: str, report: SourceReport, source: str, key: str) -> tuple[str, str]:
     text = unicodedata.normalize("NFKC", text).strip()
     compact = re.sub(r"\s+", "", text)
+    # 桃園寫「往北」「往北方向」「南下車道」；宜蘭把雙向寫成「北向南、南向北」。
+    # 2026-12-30 以前這兩種都被丟掉，和 7320 同一支設備合不起來，變成一筆有方向、一筆沒有。
+    if single := re.fullmatch(r"往([東西南北])(?:方向)?|([南北])[上下]車道", compact):
+        compact = (single[1] or single[2]) + "向"
+    both = re.fullmatch(r"([東西南北])向([東西南北])、\2向\1", compact)
+    if both and (parse_direction(both[1]) - parse_direction(both[2])) % 360 == 180:
+        compact = "南北雙向" if both[1] in "南北" else "東西雙向"
     pair = re.fullmatch(r"([東西南北])(?:向|往)([東西南北])", compact)
     if pair and (parse_direction(pair[1]) - parse_direction(pair[2])) % 180 != 0:
         report.issue(source, key, f"轉向行向「{text}」不是單一直行方位；保留條件、不猜行車方向")

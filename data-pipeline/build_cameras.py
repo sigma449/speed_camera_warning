@@ -28,7 +28,7 @@ from speedcam_data.sections import (  # noqa: E402
 )
 from speedcam_data import section_text  # noqa: E402
 from speedcam_data import official  # noqa: E402
-from speedcam_data import additional_sources, osm_cameras  # noqa: E402
+from speedcam_data import additional_sources, camera_directions, osm_cameras  # noqa: E402
 from speedcam_data.source_merge import SourceReport, merge_sources  # noqa: E402
 
 DEFAULT_OUTPUT = os.path.join(HERE, "..", "SpeedCam", "Resources", "cameras.json")
@@ -39,6 +39,8 @@ DEFAULT_SECTION_LENGTHS = os.path.join(HERE, "manual", "section_lengths.csv")
 DEFAULT_FREEWAY_SNAPSHOT = os.path.join(HERE, "manual", "freeway_cameras_13940.csv")
 DEFAULT_NTPC_SNAPSHOT = os.path.join(HERE, "manual", "ntpc_sections_126156.csv")
 DEFAULT_ROAD_LINES = os.path.join(HERE, "..", "SpeedCam", "Resources", "road_lines.json")
+DEFAULT_CAMERA_ROADS = os.path.join(HERE, "..", "SpeedCam", "Resources", "camera_roads.json")
+DEFAULT_CAMERA_DIRECTIONS = os.path.join(HERE, "manual", "camera_directions.csv")
 TEXT_SOURCE_ATTRIBUTION = "立法院議事附件：全國測速取締設置點清單（2026-05），補充開放資料未收錄的區間測速"
 LENGTHS_ATTRIBUTION = "新北市政府警察局「區間平均速率執法設備設置地點一覽表」（1140919 修訂）：區間範圍與偵測長度"
 TUNNEL_ATTRIBUTION = "隧道區間的位置：© OpenStreetMap 貢獻者（ODbL）"
@@ -101,7 +103,8 @@ def add_paths(sections: list[dict], fetch_index, log=print) -> None:
 
 def build(rows: list[dict], sections: list[dict], now: dt.datetime | None = None,
           extra_sources: tuple = (), road_data: dict | None = None, log=print,
-          supplemental: bool = False, offline_sources: bool = False, resolve_mobile=None) -> tuple[dict, NormalizeReport]:
+          supplemental: bool = False, offline_sources: bool = False, resolve_mobile=None,
+          camera_roads: dict | None = None, checked_directions: list[dict] = ()) -> tuple[dict, NormalizeReport]:
     now = now or dt.datetime.now(dt.timezone.utc)
     report = NormalizeReport()
     cameras = normalize_rows(rows, report)
@@ -143,6 +146,11 @@ def build(rows: list[dict], sections: list[dict], now: dt.datetime | None = None
         if any(camera.positionMethod in ("official-milepost", "milestone") for camera in hotspots):
             extra_sources += (mileposts.ATTRIBUTION,)
     official.audit_cameras(cameras, sections, road_data or {}, log=log)
+    direction_changes = []
+    if camera_roads:
+        # 合併之後才改：合併看的是官方寫的東西南北，ID 也不跟著變
+        checked = camera_directions.apply_checked(cameras, checked_directions, log=log)
+        direction_changes = camera_directions.align(cameras, camera_roads, checked, log=log)
     db = {
         "version": now.strftime("%Y-%m-%d"),
         "generatedAt": now.replace(microsecond=0).isoformat().replace("+00:00", "Z"),
@@ -155,7 +163,8 @@ def build(rows: list[dict], sections: list[dict], now: dt.datetime | None = None
                               "mobileDirections": supplemental_report.mobile_directions,
                               "locations": supplemental_report.locations,
                               "locationFailures": supplemental_report.location_failures,
-                              "conflicts": supplemental_report.conflicts, "issues": supplemental_report.issues}
+                              "conflicts": supplemental_report.conflicts, "issues": supplemental_report.issues,
+                              "directionCorrections": direction_changes}
         supplemental_report.print(cameras, log=log)
     return db, report
 
@@ -251,6 +260,10 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as exc:
         print(f"[警告] 道路線形讀取失敗，無法稽核國道座標：{exc}")
         road_data = {}
+    # 這兩份都在 repo 裡，壞了就停：少了它們，國道等走向和「南北」差很多的照相點會變成經過也不提醒
+    with open(DEFAULT_CAMERA_ROADS, encoding="utf-8") as f:
+        camera_roads = json.load(f)["roads"]
+    checked_directions = camera_directions.load_checked(DEFAULT_CAMERA_DIRECTIONS)
     mobile_milepost_warning = False
 
     def resolve_mobile(road, km):
@@ -265,7 +278,8 @@ def main(argv: list[str] | None = None) -> int:
 
     db, report = build(rows, sections, extra_sources=extra, road_data=road_data,
                        supplemental=not args.input or args.additional_snapshots,
-                       offline_sources=args.additional_snapshots, resolve_mobile=resolve_mobile)
+                       offline_sources=args.additional_snapshots, resolve_mobile=resolve_mobile,
+                       camera_roads=camera_roads, checked_directions=checked_directions)
     db["buildStatus"] = {
         "mode": "local" if args.input else "online",
         "supplemental": not args.input or args.additional_snapshots,
