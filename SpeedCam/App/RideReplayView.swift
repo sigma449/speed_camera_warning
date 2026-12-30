@@ -616,9 +616,12 @@ private struct RideReplayMap: UIViewRepresentable {
         container.map.delegate = nil
     }
 
-    /// 先畫全部白邊，再畫顏色。
+    /// 先畫全部白邊，再畫顏色。顏色分成 24 階、每階一個 `MKMultiPolyline`：`MKGradientPolylineRenderer`
+    /// 在 iOS 26 畫出來比設定的寬，會把白邊蓋住（2026-12-30 截圖）。
     private func draw(on map: MKMapView, _ coordinator: Coordinator) {
-        var casings: [MKPolyline] = [], lines: [MKPolyline] = [], lost: [MKPolyline] = []
+        let shades = 24
+        var casings: [MKPolyline] = [], lost: [MKPolyline] = []
+        var pieces = [[MKPolyline]](repeating: [], count: shades)
         let runs = replay.runs
         for (index, run) in runs.enumerated() {
             if index > 0 {
@@ -630,21 +633,22 @@ private struct RideReplayMap: UIViewRepresentable {
             guard run.count >= 2 else { continue }
             let coordinates = replay.points[run].map(\.point.coordinate)
             let casing = MKPolyline(coordinates: coordinates, count: coordinates.count)
-            let line = MKPolyline(coordinates: coordinates, count: coordinates.count)
-            var colors: [UIColor] = [], locations: [CGFloat] = []
-            // 停等的點疊在同一個位置，漸層的位置要一直往前
-            for stop in replay.speedStops(in: run, limit: 240) {
-                let location = line.location(atPointIndex: stop.index - run.lowerBound)
-                guard location.isFinite, location > (locations.last ?? -1) + 0.0005 else { continue }
-                colors.append(RideSpeedColor.color(replay.speedFraction(stop.kmh)))
-                locations.append(location)
-            }
             coordinator.styles[ObjectIdentifier(casing)] = .casing
-            coordinator.styles[ObjectIdentifier(line)] = .speed(colors, locations)
             casings.append(casing)
-            lines.append(line)
+            let stops = replay.speedStops(in: run, limit: 400)
+            for (a, b) in zip(stops, stops.dropFirst()) {
+                let part = replay.points[a.index...b.index].map(\.point.coordinate)
+                let shade = Int((replay.speedFraction((a.kmh + b.kmh) / 2) * Double(shades - 1)).rounded())
+                pieces[shade].append(MKPolyline(coordinates: part, count: part.count))
+            }
         }
-        map.addOverlays(lost + casings + lines)
+        map.addOverlays(lost)
+        map.addOverlays(casings)
+        for (shade, lines) in pieces.enumerated() where !lines.isEmpty {
+            let overlay = MKMultiPolyline(lines)
+            coordinator.styles[ObjectIdentifier(overlay)] = .speed(RideSpeedColor.color(Double(shade) / Double(shades - 1)))
+            map.addOverlay(overlay)
+        }
     }
 
     /// 有實際大小才縮放；大小或安全區域變了重新放一次。
@@ -683,7 +687,7 @@ private struct RideReplayMap: UIViewRepresentable {
 
     enum Style {
         case casing, lost
-        case speed([UIColor], [CGFloat])
+        case speed(UIColor)
     }
 
     final class Mark: NSObject, MKAnnotation {
@@ -703,25 +707,23 @@ private struct RideReplayMap: UIViewRepresentable {
         let dot = Mark(.now, CLLocationCoordinate2D())
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
-            guard let line = overlay as? MKPolyline else { return MKOverlayRenderer(overlay: overlay) }
-            let renderer: MKPolylineRenderer
-            switch styles[ObjectIdentifier(line)] {
-            case .speed(let colors, let locations)? where colors.count >= 2:
-                let gradient = MKGradientPolylineRenderer(polyline: line)
-                gradient.setColors(colors, locations: locations)
-                gradient.lineWidth = 6
-                renderer = gradient
-            case .speed(let colors, _)?:
+            let renderer: MKOverlayPathRenderer
+            if let lines = overlay as? MKMultiPolyline {
+                renderer = MKMultiPolylineRenderer(multiPolyline: lines)
+            } else if let line = overlay as? MKPolyline {
                 renderer = MKPolylineRenderer(polyline: line)
-                renderer.strokeColor = colors.first ?? RideSpeedColor.color(0)
+            } else {
+                return MKOverlayRenderer(overlay: overlay)
+            }
+            switch styles[ObjectIdentifier(overlay)] {
+            case .speed(let color)?:
+                renderer.strokeColor = color
                 renderer.lineWidth = 6
             case .lost?:
-                renderer = MKPolylineRenderer(polyline: line)
                 renderer.strokeColor = .systemGray
                 renderer.lineWidth = 4
                 renderer.lineDashPattern = [2, 8]
             case .casing?, nil:
-                renderer = MKPolylineRenderer(polyline: line)
                 renderer.strokeColor = .white
                 renderer.lineWidth = 10
             }
@@ -800,7 +802,7 @@ enum RideReplayDemo {
         }
         guard tunnel else { return out }
         let middle = out.count * 7 / 10
-        return Array(out[..<(middle - 12)] + out[(middle + 12)...])
+        return Array(out[..<(middle - 25)] + out[(middle + 25)...])
     }
 
     static func lean(_ points: [RidePoint], isEstimate: Bool = false) -> LeanAnalysis {
