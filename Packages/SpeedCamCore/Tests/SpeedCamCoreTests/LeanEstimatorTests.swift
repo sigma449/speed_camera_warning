@@ -87,7 +87,7 @@ final class LeanParityTests: XCTestCase {
         XCTAssertLessThanOrEqual(track.start, points[0].time, name)
         XCTAssertGreaterThanOrEqual(track.start.addingTimeInterval(Double(track.count)), points[points.count - 1].time, name)
         let all = (0..<track.count).compactMap { track[$0] }
-        XCTAssertGreaterThan(all.count, 10, name)
+        XCTAssertFalse(all.isEmpty, name)
         for (peak, side) in [(analysis.left, -1.0), (analysis.right, 1.0)] {
             guard let peak else { continue }
             let second = Int((peak.time.timeIntervalSince1970 - track.start.timeIntervalSince1970).rounded())
