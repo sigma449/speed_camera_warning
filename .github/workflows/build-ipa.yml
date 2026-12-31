@@ -51,3 +51,13 @@ jobs:
       label: ipa
       manifest-sha: ${{ needs.data.outputs.manifest-sha }}
       machine: ${{ inputs.machine || 'macos-26' }}
+  # 等 15 分鐘還沒分到 Mac，就改用不缺的 Intel；打包出來的一樣（2026-12-31 比過）
+  ipa-2:
+    needs: [data, ipa]
+    if: always() && needs.ipa.result == 'abandoned'
+    uses: ./.github/workflows/_macos.yml
+    with:
+      task: ipa
+      label: ipa
+      manifest-sha: ${{ needs.data.outputs.manifest-sha }}
+      machine: macos-26-intel

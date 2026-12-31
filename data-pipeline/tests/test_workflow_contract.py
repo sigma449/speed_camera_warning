@@ -161,6 +161,13 @@ def test_a_mac_that_never_came_is_asked_for_again_in_the_same_run(name, mac, tim
     assert last or not any("machine" in job.get("with", {}) for key, job in jobs.items() if key.startswith(mac))
 
 
+def test_a_single_ipa_build_switches_to_the_machine_that_is_never_short():
+    jobs = workflow("build-ipa.yml")["jobs"]
+    first, second = jobs["ipa"], jobs["ipa-2"]
+    assert second["if"] == "always() && needs.ipa.result == 'abandoned'" and second["needs"] == ["data", "ipa"]
+    assert (second["uses"], second["with"]) == (first["uses"], {**first["with"], "machine": "macos-26-intel"})
+
+
 def test_the_slower_machine_gets_more_time_and_does_not_cancel_the_usual_one():
     mac = workflow("_macos.yml")["jobs"]["run"]
     [step] = [step for step in mac["steps"] if "macos-job.sh" in step.get("run", "")]

@@ -18,7 +18,7 @@ gh workflow run build-ipa.yml --repo sigma449/speed_camera_warning --ref copilot
 Linux 準備 ci-data（公路局 7040 被擋就在 1 分鐘內停止）
   → Linux Swift＋Python（平行，兩者都必須成功）
     → 兩台 Mac 平行：ios26；replay-ios15 依序做 1108／1107／tunnels 回放、IPA、iOS 15
-      （沒分到 Mac 就在同一輪再要，最多四次，第四次改要 Intel 的）
+      （沒分到 Mac 就在同一輪再要：ios26 最多八次；replay-ios15 四次，第四次改要 Intel 的）
       → summary：全部有同 commit、同資料的成功證據，再開一次 IPA 核對，才發布 SpeedCam-ipa
 ```
 
@@ -32,12 +32,13 @@ GitHub 的 Mac 不夠用時，工作等 15 分鐘還沒分到就會被丟掉，`
 以前一次驗收要六台，任何一台沒分到都得等整輪跑完（約一小時）才能重跑。現在：
 
 - 只要兩台。`ios26` 自己一台，其餘五項在 `replay-ios15` 依序做；其中一項失敗仍做完其他項，整個工作算失敗。
-- `ios26-2`／`-3`／`-4`、`replay-ios15-2`／`-3`／`-4` 只在前一次是 `abandoned` 時才會跑；**真的失敗不重試**。一般 CI 的 `ios-build` 也一樣。
-- 第四次改要 Intel 的 Mac（`macos-26-intel`，另一批機器，幾秒就分到）。裝的是同樣的 Xcode 與模擬器，但慢兩倍以上，所以只當最後備用。
-  2026-12-31 只看過 iOS 15 的兩張圖和平常相同；iOS 26、回放與 IPA 在 Intel 上的第一次試跑是 run 52900348482，結果還沒核對。
-- 四次都沒分到，`summary` 失敗；用 `gh run rerun --job 最後那次的 JOB_ID` 只補那一台，**不要用 `--failed`**，那會把另一台已經做完的也重做。
-- 台灣時間 11～17 點開始最容易分到。晚上不想等的話，加 `-f machine=macos-26-intel` 整輪都用 Intel（完整驗收、只打包 IPA、`ios15-test.yml` 都可以）；
-  和平常那種是不同的 concurrency group，兩輪可以同時跑，不會互相取消。
+- 沒分到就在同一輪再要：`ios26` 最多八次、`replay-ios15` 四次，一般 CI 的 `ios-build` 八次；單獨打包 IPA 沒分到就改用 Intel。後一次只在前一次是 `abandoned` 時才會跑；**真的失敗不重試**。
+- `replay-ios15` 的第四次改要 Intel 的 Mac（`macos-26-intel`，另一批機器，試過四次都幾秒就分到）。2026-12-31 完整跑過（run 52900348482）：
+  三組回放、IPA、iOS 15 全過，161 張圖和平常的一致，IPA 的檔案、Xcode 與 arm64 架構都相同，但要 69 分鐘（平常 35）。
+- **iOS 26 模擬器在 Intel 上不能用**：同一輪拖到 25 分鐘才有第一張圖，拍到第 44 張後 `simctl` 卡住、一直到逾時。所以 `ios26` 不改用 Intel，只多要幾次。
+- 都沒分到，`summary` 失敗；用 `gh run rerun --job 最後那次的 JOB_ID` 只補那一台，**不要用 `--failed`**，那會把另一台已經做完的也重做。
+- 台灣時間 11～17 點開始最容易分到。晚上開始就加 `-f machine=macos-26-intel`：iOS 26 以外都用 Intel，只要等一台一般的；只打包 IPA 和 `ios15-test.yml` 也可以加。
+  加了和沒加是不同的 concurrency group，兩輪可以同時跑，不會互相取消。
 
 所有 checkout 固定到該次 `github.sha`，不是執行到一半再讀分支最新版本。
 資料只準備一次；所有消費端下載同 run 的 `ci-data`，並核對 prepare job 傳出的 manifest SHA-256。
@@ -182,6 +183,7 @@ PNG 存在不代表 App 存活，也不代表人工看圖、POI／長按手勢�
 12 月那幾次沒有留下紀錄，推測是同一個原因。
 試過停掉模擬器一直重試的推播服務（`launchctl bootout system/com.apple.apsd`；`CoreSimulator.log` 一輪有兩萬多次「Failed to get a device identity」）：
 錯誤降到 169 次、CPU 用得比較少，但開機後 12 分鐘內各 26 次啟動，平均 1.23 秒變 1.65 秒才有畫面、超過 5 秒的都是 2 次，**沒有比較快，已退回**。
+2026-12-31 也試過讓開機和建置重疊：建置從 1.5～2 分變成 5.5、8 分，第一張圖在 6.9、11.5 分出現，而之前 23 次中位 6 分（4.5～11.4），**沒有比較早，已退回**。
 之後要再查負載，看證據裡的 `host-processes.log`（整個工作期間各程序用掉的 CPU 時間）。
 
 ### H12／H13 我的照相點截圖
@@ -410,7 +412,7 @@ H5（使用者 2026-11-16 決定）讓闖紅燈也走兩段；RouteProbe 的相�
 | `APP_PATH` | 依實際 Configuration／SDK 決定，不共用 Debug／Release 二進位 |
 | ios26 `screenshots.sh` | 傳情境，保留各情境原等待、最窄／大字及新舊地圖 |
 | ios15 `check-min-os` | Release App 先驗最低版本及強連結相容性 |
-| ios15 `install-ios15-runtime` | 建置前就在背景開始，和建置重疊；安裝包直接解到定位、不重新打包（2026-12-31），要用時 `wait_for_ios15` 才等它，失敗就停。B09 快取暫緩，沒有拿新版系統冒充 iOS15 |
+| ios15 `install-ios15-runtime` | 安裝包直接解到定位、不改位置重新打包（2026-12-31，一般 Mac 從約 8 分鐘變 4.6 分鐘），內容與擁有者不變。B09 快取暫緩，沒有拿新版系統冒充 iOS15 |
 | ios15 `ios15-run.sh` | 真 iPhone7／iOS15.5 模擬器，傳情境並嚴格驗存活／搜尋完成 |
 | stress `search-stress.sh` | 傳 runs；任一輪未完成或無法確認便非零 |
 | IPA `mkdir`／`cp -R` | 由本次 Release App 建 Payload，不拿以前 IPA |
@@ -429,7 +431,6 @@ H5（使用者 2026-11-16 決定）讓闖紅燈也走兩段；RouteProbe 的相�
 | `assert_running` 的三次查詢 | 保存 launchctl 輸出；本輪 PID＋bundle 才成功；程序缺失回 1、三次查不到回 2，另嘗試留失敗圖 |
 | `STRESS_START`／`check_search_finished` | JSON stdout 與 simctl stderr 分檔，保存真退出碼、列位元組數／PID／開始時間及錯誤片段；仍嚴格驗合法 JSON、本輪 PID／時間與完成訊息，完成後再查程序存活。空輸出、壞 JSON、查詢失敗或缺完成事件都不通過 |
 | search-stress `failures`／最後 exit | 拒絕非正整數 runs；失敗輪數大於零回 1，不被診斷 echo 蓋成 0 |
-| `pick-iphone.sh`＋背景 `simctl boot` | iOS 26 模擬器在建置前就開始開機（約兩分鐘），和建置重疊；挑哪一台的規則沒變，`screenshots.sh` 用同一支 |
 | `launch_app` 的 `LAST_LAUNCH` | 前一次是不巡航的預覽頁就直接換成新的，不先結束兩次；太慢要重新啟動時仍照原本的方式 |
 | `route-probe.sh` 的 `restore_language` | 回放把系統語言改成繁中，結束時改回原本的，免得影響同一台上新建的模擬器 |
 | `route-probe.sh` swiftc 新增 deadline 檔 | 只編進 macOS probe；沒有把新 SDK API 加進 App |
