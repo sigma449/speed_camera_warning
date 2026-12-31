@@ -57,6 +57,7 @@ def production_input(monkeypatch, tmp_path, douliu_milepost_index):
         return additional_sources.adapt_mobile(mobile, "douliu-mobile", report, resolve=resolve), [
             "斗六分局公告（流程契約 fixture）"]
 
+    monkeypatch.setattr(additional_sources, "load_mobile_rows", lambda **kwargs: ([], None))
     monkeypatch.setattr(additional_sources, "load_mobile", load_mobile)
     text = Path(build_cameras.DEFAULT_SECTIONS).read_text(encoding="utf-8")
     rows = list(csv.DictReader(line for line in text.splitlines() if not line.startswith("#")))

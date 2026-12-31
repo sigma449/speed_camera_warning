@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import gzip
 import re
 from typing import Iterable, Optional
 
@@ -158,17 +159,20 @@ def build_index(rows: list[dict], log=print) -> MilepostIndex:
     return index
 
 
-def fetch_index(log=print) -> MilepostIndex:
-    """下載資料集 7040 並建立索引。依序嘗試 CSV／JSON 下載連結。"""
+def fetch_index(log=print, save: Optional[str] = None) -> MilepostIndex:
+    """下載資料集 7040 並建立索引。依序嘗試 CSV／JSON 下載連結。save：另存原始檔（gzip），供日後核對。"""
     errors = []
     for url, fmt in sources.dataset_download_urls(MILEPOST_DATASET_ID):
         if fmt.upper() not in ("CSV", "JSON") and not url.lower().endswith((".csv", ".json")):
             continue
         try:
             log(f"下載里程牌資料 {url}")
-            rows = sources.parse_payload(sources.http_get(url, timeout=120), fmt or url)
-            index = build_index(rows, log=log)
+            raw = sources.http_get(url, timeout=120)
+            index = build_index(sources.parse_payload(raw, fmt or url), log=log)
             if index.count() > 0:
+                if save:
+                    with open(save, "wb") as file:
+                        file.write(gzip.compress(raw, mtime=0))
                 return index
         except Exception as exc:  # noqa: BLE001
             errors.append(f"{url}: {exc}")

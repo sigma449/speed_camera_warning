@@ -150,7 +150,7 @@ def collect_reference_rows(rows, spec: dict, wanted: dict, areas: dict) -> tuple
 
 def _fetch_references(spec, wanted, areas):
     request = urllib.request.Request(sources.ascii_url(spec["url"]), headers={"User-Agent": sources.USER_AGENT})
-    with urllib.request.urlopen(request, timeout=30, context=sources.ssl_context()) as response:
+    with sources.site(spec["url"]), urllib.request.urlopen(request, timeout=30, context=sources.ssl_context()) as response:
         digest = hashlib.sha256()
 
         class DigestReader(io.RawIOBase):
@@ -225,16 +225,20 @@ def load_geocoder(requests: list[dict], *, offline=False, log=print) -> Geocoder
     wanted = requested_keys(requests)
     references = []
     coverage = set()
+    needed = []
     for spec in addresses.get("sources", []):
+        required = {(d, k) for (c, d, kind), keys in wanted.items() if c == spec["city"] and kind == spec["kind"] for k in keys}
+        if required:
+            # 四個原檔最大約 180 MB、互不相關，同時下載
+            needed.append((spec, required, None if offline else sources.Background(
+                lambda _, spec=spec: _fetch_references(spec, wanted, addresses["areas"].get(spec["city"], {})))))
+    for spec, required, fetching in needed:
         saved = [r for r in addresses.get("records", []) if r["dataset"] == spec["dataset"]]
         rows = saved
-        required = {(d, k) for (c, d, kind), keys in wanted.items() if c == spec["city"] and kind == spec["kind"] for k in keys}
-        if not required:
-            continue
         used_snapshot = True
-        if not offline:
+        if fetching:
             try:
-                rows, count = _fetch_references(spec, wanted, addresses["areas"].get(spec["city"], {}))
+                rows, count = fetching.result()
                 if count < spec.get("rawRows", 0):
                     raise ValueError(f"官方定位原檔縮減為 {count} 列，需人工確認版本")
                 old_keys = {(r["district"], r["key"]) for r in saved} & required

@@ -935,11 +935,13 @@ def unique_source_ids(cameras: list[Camera], source: str, report: SourceReport) 
 
 def load_official(report: SourceReport, *, offline=False, log=print) -> tuple[list[Camera], list[str]]:
     cameras, attribution = [], []
-    for source in OFFICIAL_SOURCES:
-        if source.id == "173697":
-            continue  # 與其他文字公告共用一次定位資料載入，避免先失敗再重複計數。
-        rows = load_optional(source.id, source.url, sources.parse_payload,
-                             lambda rows: source.adapter(rows, SourceReport()), offline=offline, log=log)
+    # 173697 與其他文字公告共用一次定位資料載入，避免先失敗再重複計數。
+    wanted = [source for source in OFFICIAL_SOURCES if source.id != "173697"]
+    loads = [sources.Background(lambda log, source=source: load_optional(
+        source.id, source.url, sources.parse_payload, lambda rows: source.adapter(rows, SourceReport()),
+        offline=offline, log=log)) for source in wanted]
+    for source, load in zip(wanted, loads):
+        rows = load.result(log)
         report.count(source.id, "downloaded", len(rows))
         if not rows:
             continue
@@ -954,9 +956,9 @@ def load_official(report: SourceReport, *, offline=False, log=print) -> tuple[li
     return cameras, attribution
 
 
-def load_mobile(report: SourceReport, *, offline=False, resolve=None, junctions=(), log=print):
-    cameras, attribution = [], []
-    batches = []
+def load_mobile_rows(*, offline=False, log=print) -> tuple[list[tuple], object]:
+    """下載熱點／聲音公告和它們要用的定位資料；和其他來源無關，可以先在背景做。"""
+    loads = []
     for source, url, parser, title, kind in (
         ("ntpc-mobile", NTPC_MOBILE_URL, parse_ntpc_mobile, "新北市警察局移動式科學儀器執法地點1141126（網站開放宣告，https://www.traffic.police.ntpc.gov.tw/cp-996-14693-27.html）", "mobile"),
         ("169075", "https://openapi.kcg.gov.tw/Api/Service/Get/6926114c-42b4-486a-944d-cabb974c1de5", sources.parse_payload,
@@ -968,13 +970,12 @@ def load_mobile(report: SourceReport, *, offline=False, resolve=None, junctions=
         ("tp-noise", TP_NOISE_URL, parse_tp_noise,
          "臺北市環境保護局固定式聲音照相系統設置地點（11509，28套）；CC0 1.0，https://epib.dep.gov.taipei/News_Content.aspx?n=6CC4AC3B13A460B7&s=59C050CA5F72346C&sms=A1B9CBA5326E4DA8", "noise"),
     ):
-        def validate(rows):
-            columns = (("編號", "路段", "測照方向") if source == "169075" else
-                       ("測站名", "測點地址") if source == "173697" else ("district", "address"))
-            _require(rows, *columns)
-        rows = load_optional(source, url, parser, validate, offline=offline, log=log)
-        report.count(source, "downloaded", len(rows))
-        batches.append((source, url, title, rows, kind))
+        columns = (("編號", "路段", "測照方向") if source == "169075" else
+                   ("測站名", "測點地址") if source == "173697" else ("district", "address"))
+        loads.append((source, url, title, kind, sources.Background(
+            lambda log, source=source, url=url, parser=parser, columns=columns: load_optional(
+                source, url, parser, lambda rows: _require(rows, *columns), offline=offline, log=log))))
+    batches = [(source, url, title, load.result(log), kind) for source, url, title, kind, load in loads]
     requests = []
     for source, _, _, rows, _ in batches:
         for r in rows:
@@ -984,7 +985,15 @@ def load_mobile(report: SourceReport, *, offline=False, resolve=None, junctions=
             elif source != "169075":
                 requests.append(dict(city={"tp-noise": "臺北市", "douliu-mobile": "雲林縣"}.get(source, "新北市"),
                                      district=r["district"], address=r["address"]))
-    geocoder = geocoding_sources.load_geocoder(requests, offline=offline, log=log)
+    return batches, geocoding_sources.load_geocoder(requests, offline=offline, log=log)
+
+
+def load_mobile(report: SourceReport, *, offline=False, resolve=None, junctions=(), log=print, loaded=None):
+    """loaded：先在背景開始的 load_mobile_rows；沒給就現在下載。"""
+    batches, geocoder = loaded.result(log) if loaded else load_mobile_rows(offline=offline, log=log)
+    cameras, attribution = [], []
+    for source, _, _, rows, _ in batches:
+        report.count(source, "downloaded", len(rows))
     for source, url, title, rows, kind in batches:
         if not rows:
             continue

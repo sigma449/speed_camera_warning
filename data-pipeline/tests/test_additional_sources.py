@@ -452,6 +452,7 @@ def test_supplemental_build_produces_source_stats_and_preserves_legacy_ids(monke
     rows = [{"Address": "測試路", "Latitude": "25", "Longitude": "121.5", "direct": "北", "limit": "50"}]
     baseline, _ = build_cameras.build(rows, [], log=lambda _: None)
     monkeypatch.setattr(extra, "load_official", lambda *args, **kwargs: ([cam("new", source="164507", kind="tech", lat=25.01, items="闖紅燈")], ["地方來源"]))
+    monkeypatch.setattr(extra, "load_mobile_rows", lambda **kwargs: ([], None))
     monkeypatch.setattr(extra, "load_mobile", lambda *args, **kwargs: ([], []))
     monkeypatch.setattr(osm, "load_elements", lambda **kwargs: [node(5, lat=25.02, highway="speed_camera")])
     db, _ = build_cameras.build(rows, [], supplemental=True, log=lambda _: None)

@@ -49,14 +49,15 @@ TUNNEL_ATTRIBUTION = "隧道區間的位置：© OpenStreetMap 貢獻者（ODbL�
 class CachedMilepostIndex:
     """里程牌資料只下載一次，人工區間與自動區間共用。"""
 
-    def __init__(self) -> None:
+    def __init__(self, save: str | None = None) -> None:
+        self._save = save
         self._index = None
         self._error: Exception | None = None
 
     def __call__(self, log=print):
         if self._index is None and self._error is None:
             try:
-                self._index = mileposts.fetch_index(log=log)
+                self._index = mileposts.fetch_index(log=log, save=self._save)
             except Exception as exc:  # noqa: BLE001
                 self._error = exc
                 log(f"[警告] 7040 里程牌來源無法取得：{exc}")
@@ -126,9 +127,13 @@ def build(rows: list[dict], sections: list[dict], now: dt.datetime | None = None
             supplemental_report.count(source, "downloaded", downloaded)
             supplemental_report.count(source, "usable", added)
             supplemental_report.count(source, "added", added)
+        # 三組來源互不相關，同時下載；取用與合併的順序不變
+        osm_load = sources.Background(lambda log: osm_cameras.load_elements(offline=offline_sources, log=log))
+        mobile_load = sources.Background(
+            lambda log: additional_sources.load_mobile_rows(offline=offline_sources, log=log))
         additions, attribution = additional_sources.load_official(supplemental_report, offline=offline_sources, log=log)
         cameras = merge_sources(cameras, additions, supplemental_report)
-        elements = osm_cameras.load_elements(offline=offline_sources, log=log)
+        elements = osm_load.result(log)
         osm = osm_cameras.parse_cameras(elements, supplemental_report)
         supplemental_report.count("osm", "downloaded", sum(
             e.get("tags", {}).get("highway") == "speed_camera"
@@ -138,7 +143,8 @@ def build(rows: list[dict], sections: list[dict], now: dt.datetime | None = None
         log("OSM 距離＋方向比對：" + json.dumps(comparison, ensure_ascii=False))
         cameras = merge_sources(cameras, osm, supplemental_report)
         hotspots, mobile_attribution = additional_sources.load_mobile(
-            supplemental_report, offline=offline_sources, resolve=resolve_mobile, junctions=cameras, log=log)
+            supplemental_report, offline=offline_sources, resolve=resolve_mobile, junctions=cameras, log=log,
+            loaded=mobile_load)
         cameras = merge_sources(cameras, hotspots, supplemental_report)
         extra_sources = tuple(extra_sources) + tuple(attribution) + tuple(mobile_attribution)
         if osm:
@@ -195,6 +201,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--additional-snapshots", action="store_true",
                     help="搭配 --input，明確加入 repo 多來源／OSM 快照；新增來源不連網")
     ap.add_argument("--no-auto-sections", action="store_true", help="不從文字自動產生區間")
+    ap.add_argument("--require-mileposts", action="store_true",
+                    help="7040 里程牌拿不到就馬上停止：這份資料反正不能發布，不必再等其他來源")
+    ap.add_argument("--save-mileposts", metavar="FILE", help="把下載到的 7040 原始檔另存成 gzip")
     ap.add_argument("--min-count", type=int, default=0,
                     help="照相點少於這個數量就視為失敗（避免把空資料打包進 App）")
     args = ap.parse_args(argv)
@@ -226,7 +235,13 @@ def main(argv: list[str] | None = None) -> int:
     if freeway_rows:
         rows = official.apply_freeway_coordinates(rows, freeway_rows)
 
-    fetch_index = CachedMilepostIndex()
+    fetch_index = CachedMilepostIndex(args.save_mileposts)
+    if args.require_mileposts:
+        try:
+            fetch_index()
+        except Exception:  # noqa: BLE001（原因已經寫進 log）
+            print("[錯誤] 沒有 7040 里程牌，這份資料不能發布；先停止，不再下載其他來源", file=sys.stderr)
+            return 1
     sections = load_sections(args.sections, fetch_index=fetch_index)
     manual_count = len(sections)
     auto: list[dict] = []

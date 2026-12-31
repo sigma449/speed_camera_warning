@@ -5,9 +5,11 @@ import csv
 import io
 import json
 import ssl
+import threading
 import urllib.parse
 import urllib.request
 import zipfile
+from concurrent.futures import Future
 from typing import Any, Callable, Iterable, Optional
 
 USER_AGENT = "taiwan-speedcam-data-pipeline/1.0 (+https://github.com)"
@@ -61,9 +63,42 @@ def ascii_url(url: str) -> str:
     ))
 
 
+SITE_LIMIT = 2  # 同一個網站同時最多連幾個，避免對方以為是大量存取（Overpass 每個 IP 也只給 2 個）
+_sites: dict[str, threading.Semaphore] = {}
+
+
+def site(url: str) -> threading.Semaphore:
+    return _sites.setdefault(urllib.parse.urlsplit(url).netloc, threading.Semaphore(SITE_LIMIT))
+
+
+class Background:
+    """先在背景下載；result() 才照取用的順序補印 log、交回結果或拋出原本的錯誤，和逐一下載的結果相同。
+
+    GitHub 的機器有十幾個政府網址每次都連不上，逐一等到逾時，資料步驟要 14～23 分鐘（2026-12 量 28 輪）。
+    只用在互不相關的下載；job 會收到一個記 log 的函式。
+    """
+
+    def __init__(self, job: Callable[[Callable[[str], None]], Any]) -> None:
+        self._log: list[str] = []
+        self._future: Future = Future()
+        threading.Thread(target=self._run, args=(job,), daemon=True).start()
+
+    def _run(self, job) -> None:
+        try:
+            self._future.set_result(job(self._log.append))
+        except BaseException as error:  # noqa: BLE001（交給 result() 拋出）
+            self._future.set_exception(error)
+
+    def result(self, log=print) -> Any:
+        self._future.exception()  # 等它做完
+        for line in self._log:
+            log(line)
+        return self._future.result()
+
+
 def http_get(url: str, timeout: float = 60) -> bytes:
     req = urllib.request.Request(ascii_url(url), headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
-    with urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as resp:  # noqa: S310（只連政府網站）
+    with site(url), urllib.request.urlopen(req, timeout=timeout, context=ssl_context()) as resp:  # noqa: S310（只連政府網站）
         return resp.read()
 
 

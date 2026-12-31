@@ -16,6 +16,7 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+MILEPOSTS = "mileposts-7040.csv.gz"
 REQUIRED_SECTIONS = {
     *(f"beiyi-{number}-{direction}" for number in range(1, 5) for direction in ("f", "r")),
     "tai64-zhonghe-east", "tai64-zhonghe-west",
@@ -92,9 +93,11 @@ def create_manifest(directory: Path, commit: str) -> dict:
     return manifest
 
 
-def run_builder(directory: Path) -> int:
-    command = [sys.executable, "-I", "-X", "utf8", str(ROOT / "data-pipeline" / "build_cameras.py"),
-               "--output", str(directory / "cameras.json"), "--min-count", "500"]
+def run_builder(directory: Path, *options: str) -> int:
+    # -u：log 每行的時間才是真的，看得出時間花在哪個來源
+    command = [sys.executable, "-I", "-u", "-X", "utf8", str(ROOT / "data-pipeline" / "build_cameras.py"),
+               "--output", str(directory / "cameras.json"), "--min-count", "500",
+               "--save-mileposts", str(directory / MILEPOSTS), *options]
     with (directory / "data-build.log").open("w", encoding="utf-8") as log:
         with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               text=True, encoding="utf-8", errors="replace", bufsize=1) as process:
@@ -148,9 +151,9 @@ def main(argv=None) -> int:
             if actual != args.commit:
                 raise ValueError("checkout commit 與指定 commit 不符")
             args.directory.mkdir(parents=True, exist_ok=True)
-            for name in ("cameras.json", "sources.json", "manifest.json"):
+            for name in ("cameras.json", "sources.json", "manifest.json", MILEPOSTS):
                 (args.directory / name).unlink(missing_ok=True)
-            status = run_builder(args.directory)
+            status = run_builder(args.directory, *(["--require-mileposts"] if args.release else []))
             if status:
                 print(f"::error::本輪資料建置失敗（exit {status}）；不使用舊資料", file=sys.stderr)
                 return 1
