@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 安裝 iOS 15.5 模擬器（Apple 官方 CDN，不用登入）。
-# 這是舊格式的安裝包，預設會裝到 Xcode 裡面，所以要改成 CoreSimulator 的位置再安裝。
+# 這是舊格式的安裝包，預設會裝到 Xcode 裡面，所以直接解開、放到 CoreSimulator 的位置。
+# 2026-12-31 前是改掉安裝位置、重新打包再安裝，5 GB 多寫兩次，要 6 分鐘。
 set -euo pipefail
 
 URL="https://devimages-cdn.apple.com/downloads/xcode/simulators/com.apple.pkg.iPhoneSimulatorSDK15_5-15.5.1.1653527639.dmg"
@@ -17,21 +18,15 @@ hdiutil attach "${WORK}/runtime.dmg" -mountpoint "${MOUNT}" -nobrowse -quiet
 PKG=$(ls "${MOUNT}"/*.pkg | head -1)
 echo "安裝包：${PKG}"
 
-pkgutil --expand "${PKG}" "${WORK}/expanded"
-python3 - "${WORK}/expanded/PackageInfo" "${DESTINATION}" <<'PY'
-import re, sys
-path, destination = sys.argv[1], sys.argv[2]
-text = open(path, encoding="utf-8").read()
-attribute = f'install-location="{destination}"'
-if re.search(r'install-location="[^"]*"', text):
-    text = re.sub(r'install-location="[^"]*"', attribute, text, count=1)
-else:
-    text = text.replace("<pkg-info", f"<pkg-info {attribute}", 1)
-open(path, "w", encoding="utf-8").write(text)
-PY
-pkgutil --flatten "${WORK}/expanded" "${WORK}/fixed.pkg"
-sudo installer -pkg "${WORK}/fixed.pkg" -target /
+pkgutil --expand-full "${PKG}" "${WORK}/expanded"
+echo "已解開：$(ls "${WORK}/expanded/Payload" | tr '\n' ' ')"
+[[ -f "${WORK}/expanded/Payload/Contents/Info.plist" ]] || { echo "::error::安裝包的內容和預期不同"; exit 1; }
+sudo chown -R root:wheel "${WORK}/expanded/Payload"
+sudo mkdir -p "$(dirname "${DESTINATION}")"
+sudo mv "${WORK}/expanded/Payload" "${DESTINATION}"
+echo "已放到 ${DESTINATION}"
 hdiutil detach "${MOUNT}" -quiet || true
+rm -f "${WORK}/runtime.dmg"
 
 # CoreSimulator 要一點時間才會發現新的版本
 # pipefail 下不用「| grep -q」：grep 提早結束會讓 simctl 收到 SIGPIPE 而誤判失敗，先存再比
