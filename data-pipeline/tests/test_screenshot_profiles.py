@@ -34,8 +34,6 @@ def test_real_screenshot_entry_honors_selected_profile(tmp_path, entry, profile)
         assert (tmp_path / "screenshots" / ("ios15-12b-preview-freeway-3a.png" if ios15 else "19b-preview-freeway-3a.png")).exists()
         checked = (tmp_path / "screenshots" / "launch" / "times.csv").read_text(encoding="utf-8").splitlines()[1:]
         launches = json.loads((tmp_path / "sim-state.json").read_text())["launches"]
-        if not ios15:  # iOS 26 的搜尋壓測自己啟動 App，另有完成檢查
-            launches = [arguments for arguments in launches if "-typeSearch" not in arguments]
         assert len(checked) == len(launches), "每次啟動都要等 App 有畫面"
         assert all(line.split(",")[2] == "正常" for line in checked), "正常啟動不能重來"
         assert (tmp_path / "screenshots" / demo_speed).exists()

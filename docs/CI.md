@@ -18,7 +18,7 @@ gh workflow run build-ipa.yml --repo sigma449/speed_camera_warning --ref copilot
 Linux 準備 ci-data（公路局 7040 被擋就在 1 分鐘內停止）
   → Linux Swift＋Python（平行，兩者都必須成功）
     → 兩台 Mac 平行：ios26；replay-ios15 依序做 1108／1107／tunnels 回放、IPA、iOS 15
-      （沒分到 Mac 就在同一輪再要：ios26 最多八次；replay-ios15 四次，第四次改要 Intel 的）
+      （沒分到 Mac 就在同一輪再要，兩台各最多八次；replay-ios15 的第八次改要 Intel 的）
       → summary：全部有同 commit、同資料的成功證據，再開一次 IPA 核對，才發布 SpeedCam-ipa
 ```
 
@@ -32,13 +32,15 @@ GitHub 的 Mac 不夠用時，工作等 15 分鐘還沒分到就會被丟掉，`
 以前一次驗收要六台，任何一台沒分到都得等整輪跑完（約一小時）才能重跑。現在：
 
 - 只要兩台。`ios26` 自己一台，其餘五項在 `replay-ios15` 依序做；其中一項失敗仍做完其他項，整個工作算失敗。
-- 沒分到就在同一輪再要：`ios26` 最多八次、`replay-ios15` 四次，一般 CI 的 `ios-build` 八次；單獨打包 IPA 沒分到就改用 Intel。後一次只在前一次是 `abandoned` 時才會跑；**真的失敗不重試**。
-- `replay-ios15` 的第四次改要 Intel 的 Mac（`macos-26-intel`，另一批機器，試過五次都幾秒就分到）。2026-12-31 完整跑過（run 52900348482）：
-  三組回放、IPA、iOS 15 全過，161 張圖和平常的一致，IPA 的檔案、Xcode 與 arm64 架構都相同，但要 69 分鐘（平常 35）。單獨打包 IPA 在 Intel 上 6 分鐘、整輪 8 分鐘（run 52930859679）。
-- **iOS 26 模擬器在 Intel 上不能用**：同一輪拖到 25 分鐘才有第一張圖，拍到第 44 張後 `simctl` 卡住、一直到逾時。所以 `ios26` 不改用 Intel，只多要幾次。
+- 沒分到就在同一輪再要，`ios26`、`replay-ios15` 和一般 CI 的 `ios-build` 都是最多八次；單獨打包 IPA 沒分到就改用 Intel。後一次只在前一次是 `abandoned` 時才會跑；**真的失敗不重試**。
+- Intel 的 Mac（`macos-26-intel`）是另一批機器，試過六次都幾秒就分到，但跑模擬器比較不穩，只當最後備用（`replay-ios15` 的第八次）：
+  - 三組回放、IPA 每次都過。IPA 的檔案、Xcode 與 arm64 架構都和平常的相同；單獨打包 6 分鐘、整輪 8 分鐘（run 52930859679）。
+  - iOS 15 四次過三次，161 張圖和平常的一致，整串 69 分鐘（平常 35～38，run 52900348482）；另一次 App 在模擬器的繪圖驅動裡中止
+    （`MTLSimDriver` 的 `sendXPCMessageWithReplySync`，虛擬顯示服務沒有回應，run 52933189993），實機沒有這個元件，不是 App 的錯。
+  - iOS 26 不能用：拖到 25 分鐘才有第一張圖，拍到第 44 張後 `simctl` 卡住、一直到逾時。
 - 都沒分到，`summary` 失敗；用 `gh run rerun --job 最後那次的 JOB_ID` 只補那一台，**不要用 `--failed`**，那會把另一台已經做完的也重做。
-- 台灣時間 11～17 點開始最容易分到。晚上開始就加 `-f machine=macos-26-intel`：iOS 26 以外都用 Intel，只要等一台一般的；只打包 IPA 和 `ios15-test.yml` 也可以加。
-  加了和沒加是不同的 concurrency group，兩輪可以同時跑，不會互相取消。
+- 台灣時間 11～17 點開始最容易分到，晚上就讓它自己再要。`-f machine=macos-26-intel` 適合只打包 IPA；完整驗收也可以加（iOS 26 以外都用 Intel），
+  和沒加的是不同的 concurrency group，兩輪可以同時跑，不會互相取消。
 
 所有 checkout 固定到該次 `github.sha`，不是執行到一半再讀分支最新版本。
 資料只準備一次；所有消費端下載同 run 的 `ci-data`，並核對 prepare job 傳出的 manifest SHA-256。
@@ -175,7 +177,9 @@ PNG 存在不代表 App 存活，也不代表人工看圖、POI／長按手勢�
 模擬器的固定定位沒有車速、不算可靠定位，所以這兩張也用來看「還沒有可靠定位就開始導航」時，上方有沒有先顯示第一個轉彎。
 
 `launch/` 跟截圖一起上傳：`times.csv` 每次啟動一列（啟動指令回來後幾秒有畫面，負數是指令比畫面晚回來；正常或太慢；啟動參數）；太慢的那次另有 `<程序>-sample-*.txt`（App 停在哪個函式）、
-`<程序>-busy-*.txt`（整機最忙的程序）、`<程序>-system.log`（App 和 SpringBoard 的系統紀錄）。搜尋壓測自己啟動 App，另有完成檢查，不在此列。
+`<程序>-busy-*.txt`（整機最忙的程序）、`<程序>-system.log`（App 和 SpringBoard 的系統紀錄）。`search-stress.sh` 自己啟動 App，另有完成檢查，不在此列。
+iOS 26 截圖裡的搜尋打字測試原本也自己啟動，2026-12-31 有一輪用到 iOS 在背景叫起來、沒帶參數的 App，搜尋頁沒打開就失敗（run 52933189993），
+改成一樣走 `launch_app`，遇到會自動重來。
 
 **為什麼會慢（2026-12-24 查）**：iOS 26 模擬器每次都是全新的，開機後約十分鐘，模擬器和 Mac 各自的開機工作同時在跑（光模擬器內建 App 和小工具就有四十多個程序），整台機器過載；iOS 15 沒有這個現象。
 五次太慢（5.4、5.7、14.8、40.6、47.2 秒）留下的紀錄，系統負載 158～472：兩次是 CPU 用滿（兩百多個程序在搶），三次 CPU 沒滿、卻有 112～140 個程序在等硬碟。
@@ -375,7 +379,7 @@ H5（使用者 2026-11-16 決定）讓闖紅燈也走兩段；RouteProbe 的相�
 
 | 命令或條件 | 現在的行為／與原本的差異 |
 |---|---|
-| `timeout-minutes`／env | `_macos.yml` 各工作共用 job 100、主步驟 85 分鐘（Intel 是 240／225），留收證據時間；同一組截圖依機器快慢可差 20 分鐘，`all` 約 50 分鐘。task／label／SHA／manifest／情境／mode／cases／runs／acceptance 明確傳入 |
+| `timeout-minutes`／env | `_macos.yml` 各工作共用 job 100、主步驟 85 分鐘（Intel 是 160／145），留收證據時間；同一組截圖依機器快慢可差 20 分鐘，`all` 約 50 分鐘。task／label／SHA／manifest／情境／mode／cases／runs／acceptance 明確傳入 |
 | checkout `ref: github.sha` | 每台 runner 固定同個 commit；不再各自讀可能移動的 branch |
 | `setup-python` | 明確 Python 3.12，不依 runner 預設版本 |
 | download `ci-data` 的 `if` | iOS／IPA／replay 才取同輪包；stress、plan、compare 不抓資料 |

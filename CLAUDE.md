@@ -197,8 +197,8 @@ Swift原始碼掛載、Resources **唯讀** `/SpeedCam/Resources`、`.build` 用
 gh workflow run build-ipa.yml --repo sigma449/speed_camera_warning --ref copilot/test2-1108 -f acceptance=true -f screenshots=full
 ```
 
-完整驗收同commit／資料指紋。2026-12-31 起只要兩台 Mac：`ios26`、`replay-ios15`（三組replay、IPA、iOS15依序做），沒分到就在同一輪自動再要（iOS 26 最多八次；另一台四次，第四次用 Intel 的 Mac），真的失敗不重試。
-**看 `summary` 這一項，不看整輪紅綠**：全部通過、再核一次內嵌位元組，它才發布 `SpeedCam-ipa`；禁舊包補綠。都沒分到用 `gh run rerun --job 最後那次的ID`，不用 `--failed`（已做完的會重做）。台灣時間11～17點最容易分到；晚上加 `-f machine=macos-26-intel`，iOS 26 以外改用不缺的 Intel（慢一倍；iOS 26 模擬器在 Intel 上會卡死，不能用）。
+完整驗收同commit／資料指紋。2026-12-31 起只要兩台 Mac：`ios26`、`replay-ios15`（三組replay、IPA、iOS15依序做），沒分到就在同一輪自動再要（各最多八次；`replay-ios15` 最後一次用 Intel 的 Mac），真的失敗不重試。
+**看 `summary` 這一項，不看整輪紅綠**：全部通過、再核一次內嵌位元組，它才發布 `SpeedCam-ipa`；禁舊包補綠。都沒分到用 `gh run rerun --job 最後那次的ID`，不用 `--failed`（已做完的會重做）。台灣時間11～17點最容易分到。Intel（`-f machine=macos-26-intel`）不缺但模擬器不穩，只適合單獨打包 IPA。
 搜尋改動加search-stress，提醒／區間／導航加replay，15改動測舊版，UI下載真圖看；base64須明確啟用。
 **分流／檢查器／ODbL發布／截圖下載／macOS對照統一見 `docs\CI.md`**；不混run，獨立IPA／plan／compare非完整驗收。
 

@@ -28,8 +28,8 @@ jobs:
     with:
       manifest-sha: ${{ needs.data.outputs.manifest-sha }}
   # GitHub 的 Mac 不夠用時，等 15 分鐘還沒分到就丟掉工作（結果是 abandoned，2026-12 有四成），所以只要兩台，
-  # 而且在同一輪再要。真的失敗不重試，要不要重跑由人決定。
-  # Intel 的 Mac 不缺、但慢一倍，只給 replay-ios15 的第四次用；iOS 26 模擬器在 Intel 上會卡死（2026-12-31 實測），所以改成最多要八次。
+  # 而且在同一輪再要，最多八次。真的失敗不重試，要不要重跑由人決定。
+  # Intel 的 Mac 不缺，但慢一倍、模擬器也比較不穩（2026-12-31：iOS 26 會卡死，iOS 15 四次有一次繪圖服務中斷），只給 replay-ios15 的最後一次用。
   ios26:
     needs: [data, tests]
     uses: ./.github/workflows/_macos.yml
@@ -101,6 +101,26 @@ jobs:
     needs: [data, tests, replay-ios15-3]
     if: always() && needs.replay-ios15-3.result == 'abandoned'
     uses: ./.github/workflows/_macos.yml
+    with: *replay_ios15
+  replay-ios15-5:
+    needs: [data, tests, replay-ios15-4]
+    if: always() && needs.replay-ios15-4.result == 'abandoned'
+    uses: ./.github/workflows/_macos.yml
+    with: *replay_ios15
+  replay-ios15-6:
+    needs: [data, tests, replay-ios15-5]
+    if: always() && needs.replay-ios15-5.result == 'abandoned'
+    uses: ./.github/workflows/_macos.yml
+    with: *replay_ios15
+  replay-ios15-7:
+    needs: [data, tests, replay-ios15-6]
+    if: always() && needs.replay-ios15-6.result == 'abandoned'
+    uses: ./.github/workflows/_macos.yml
+    with: *replay_ios15
+  replay-ios15-8:
+    needs: [data, tests, replay-ios15-7]
+    if: always() && needs.replay-ios15-7.result == 'abandoned'
+    uses: ./.github/workflows/_macos.yml
     with:
       task: parts
       label: replay-ios15
@@ -113,7 +133,8 @@ jobs:
   summary:
     if: always()
     needs: [data, tests, ios26, ios26-2, ios26-3, ios26-4, ios26-5, ios26-6, ios26-7, ios26-8,
-            replay-ios15, replay-ios15-2, replay-ios15-3, replay-ios15-4]
+            replay-ios15, replay-ios15-2, replay-ios15-3, replay-ios15-4,
+            replay-ios15-5, replay-ios15-6, replay-ios15-7, replay-ios15-8]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

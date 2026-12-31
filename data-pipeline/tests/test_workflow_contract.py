@@ -143,7 +143,7 @@ def test_ci_python_job_overrides_local_fast_selection():
 
 @pytest.mark.parametrize("name,mac,times,last", [
     ("_acceptance.yml", "ios26", 8, None), ("ci.yml", "ios-build", 8, None),
-    ("_acceptance.yml", "replay-ios15", 4, "macos-26-intel")])
+    ("_acceptance.yml", "replay-ios15", 8, "macos-26-intel")])
 def test_a_mac_that_never_came_is_asked_for_again_in_the_same_run(name, mac, times, last):
     jobs = workflow(name)["jobs"]
     first, before = jobs[mac], mac

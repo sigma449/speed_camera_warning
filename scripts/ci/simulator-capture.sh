@@ -11,6 +11,8 @@ mkdir -p "${LAUNCH_DIR}"
 # - 不需要巡航的截圖加上「-autoStartCruise NO」，就不會再被背景叫起來；前一次是這樣開的預覽頁時，
 #   直接換成新的，不必結束兩次（每張省約 4 秒，兩版各約 150 張）
 # App 有畫面才回來，之後的 sleep 都從有畫面起算；太慢就留下證據、重新啟動，三次都不行就失敗。
+# 萬一還是用到背景叫起來的那個，它沒有收到參數，也不會留下畫面記號，一樣會重新啟動。
+# 要留 App 的錯誤輸出時設 APP_STDERR（完整路徑）。
 launch_app() {
   local attempt result
   for attempt in 1 2 3; do
@@ -24,7 +26,8 @@ launch_app() {
     rm -f "${LAUNCH_DIR}/first-screen"
     # 地圖樣式預設「自動」會看時間切換深淺；截圖固定淺色才能互相比較（App 取第一個 -mapStyle，各步驟可另外指定）。
     result=$(SIMCTL_CHILD_SPEEDCAM_FIRST_SCREEN="${PWD}/${LAUNCH_DIR}/first-screen" \
-      xcrun simctl launch --terminate-running-process "${UDID}" "${BUNDLE_ID}" "$@" -mapStyle roads)
+      xcrun simctl launch --terminate-running-process ${APP_STDERR:+"--stderr=${APP_STDERR}"} \
+      "${UDID}" "${BUNDLE_ID}" "$@" -mapStyle roads)
     echo "${result}"
     APP_PID="${result##*: }"
     if [[ ! "${APP_PID}" =~ ^[0-9]+$ ]]; then

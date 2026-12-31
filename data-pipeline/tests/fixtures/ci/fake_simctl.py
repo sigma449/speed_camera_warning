@@ -38,8 +38,12 @@ elif args[:2] == ["simctl", "launch"]:
     state["launch"] = args
     state["launches"] = state.get("launches", []) + [args]
     save()
+    # taken-over：iOS 剛好先在背景把 App 叫起來，第一次打字測試拿到的是那個程序，參數沒生效、也沒有畫面記號
+    if scenario == "taken-over" and "-typeSearch" in args and "taken" not in state:
+        state["taken"] = state["round"]
+    save()
     marker = os.environ.get("SIMCTL_CHILD_SPEEDCAM_FIRST_SCREEN")
-    if marker and scenario != "never-ready" and (scenario != "late-once" or state["round"] > 1):
+    if marker and state.get("taken") != state["round"] and scenario != "never-ready" and (scenario != "late-once" or state["round"] > 1):
         # 替身的 sleep 不會真的等，所以當作三秒前就有畫面
         path = state_path.parent / "screenshots" / "launch" / Path(marker).name
         path.write_text(str(1000 + state["round"]), encoding="utf-8")
@@ -83,7 +87,7 @@ elif "log" in args and "show" in args:
         message = "typing test started" if scenario in ("unfinished", "stderr-warning-unfinished") else "typing test finished"
         rows = [{"processID": pid, "timestamp": timestamp, "eventMessage": message}]
         match = re.search(r"processID\s*==\s*(\d+)", predicate)
-        if match and pid != int(match[1]):
+        if match and pid != int(match[1]) or state.get("taken") == state["round"]:
             rows = []
         if "--start" in args and timestamp < args[args.index("--start") + 1]:
             rows = []

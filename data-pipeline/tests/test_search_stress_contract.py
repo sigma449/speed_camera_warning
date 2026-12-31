@@ -83,6 +83,22 @@ def test_screenshot_search_entries_accept_json_with_separate_query_diagnostics(t
     assert json.loads(queries[0].read_text(encoding="utf-8"))[0]["eventMessage"] == "typing test finished"
 
 
+@pytest.mark.parametrize("entry", [
+    pytest.param("screenshots.sh", marks=pytest.mark.slow), "ios15-run.sh",
+])
+def test_typing_test_starts_again_when_ios_had_already_relaunched_the_app(tmp_path, entry):
+    """2026-12-31：前一個 App 結束後被 iOS 在背景叫起來，打字測試用到那個沒帶參數的程序，整輪驗收失敗。"""
+    env = dict(fake_simulator(tmp_path, "taken-over"), LAUNCH_WAIT_SCALE="0")
+    result = bash(f"scripts/ci/{entry}", "SpeedCam.app", "search", cwd=tmp_path, env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    launches = json.loads((tmp_path / "sim-state.json").read_text())["launches"]
+    typing = [arguments for arguments in launches if "-typeSearch" in arguments]
+    assert len(typing) == 2 and typing[0] == typing[1]
+    assert result.stdout.count("一直沒有畫面") == 1
+    if entry == "screenshots.sh":
+        assert (tmp_path / "screenshots" / "search-stress-stderr.txt").exists(), "閃退時要看得到 App 的錯誤輸出"
+
+
 def test_failed_search_query_retains_its_real_exit_status(tmp_path):
     env = fake_simulator(tmp_path, "log-error")
     result = bash("scripts/ci/search-stress.sh", "SpeedCam.app", "1", cwd=tmp_path, env=env)

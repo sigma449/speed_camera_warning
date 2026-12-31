@@ -205,18 +205,9 @@ sleep 14
 shot "08-search-suggestions-en"
 
 # 4b) 搜尋壓力測試（中文）：反覆輸入、刪除「台北車站」約 45 秒，檢查 App 有沒有閃退
-xcrun simctl terminate "${UDID}" "${BUNDLE_ID}" 2>/dev/null || true
-sleep 2
-xcrun simctl terminate "${UDID}" "${BUNDLE_ID}" 2>/dev/null || true
 STRESS_ERR="${PWD}/${OUT}/search-stress-stderr.txt"
 STRESS_START=$(date "+%Y-%m-%d %H:%M:%S")
-STRESS_RESULT=$(xcrun simctl launch --terminate-running-process --stderr="${STRESS_ERR}" "${UDID}" "${BUNDLE_ID}" \
-  -autoStartCruise NO -AppleLanguages "(zh-Hant-TW)" -AppleLocale zh_TW -typeSearch "台北車站")
-APP_PID="${STRESS_RESULT##*: }"
-if [[ ! "${APP_PID}" =~ ^[1-9][0-9]*$ ]]; then
-  echo "::error::搜尋壓測無法取得本輪 PID"
-  exit 1
-fi
+APP_STDERR="${STRESS_ERR}" launch_app -autoStartCruise NO -AppleLanguages "(zh-Hant-TW)" -AppleLocale zh_TW -typeSearch "台北車站"
 sleep 55
 shot "08b-search-typing-stress"
 echo "---- App 的錯誤輸出（最後 40 行）----"
