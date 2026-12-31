@@ -229,6 +229,61 @@ final class LeanEstimatorTests: XCTestCase {
         }
     }
 
+    func testHandlingThePhoneWhileStoppedIsStillMounted() throws {
+        // 2026-12-31 實車：出發前裝上、到了拿下來晃得很大，整趟被當成口袋
+        var r = Ride()
+        r.straight(20, to: 0.01)
+        let city = ride()
+        r.speed += city.speed
+        r.lean += city.lean
+        r.straight(20, to: 0.01)
+        let count = r.speed.count
+        let hand: (Int, Double) -> Double = { i, _ in i < 180 || i >= count - 180 ? GeoMath.rad(50) * sin(Double(i) / 6) : 0 }
+        let result = LeanEstimator.run(points: points(r), motion: motion(r, pocket: hand))
+        XCTAssertEqual(result.stages.map(\.verdict), [.fixed])
+        XCTAssertEqual(result.analysis.method, .gyroscope)
+        XCTAssertEqual(try XCTUnwrap(result.analysis.right).degrees, 32, accuracy: 1.5)
+        XCTAssertEqual(try XCTUnwrap(result.analysis.left).degrees, 24, accuracy: 1.5)
+    }
+
+    func testUnevenGPSDelayIsNotAMismatch() throws {
+        // iPhone 7 的 GPS 忽快忽慢：前半趟準時、後半趟慢 2.5 秒
+        let r = ride(), onTime = points(r), late = points(r, delay: 2.5), half = onTime.count / 2
+        let mixed = onTime.indices.map { i -> RidePoint in
+            var p = onTime[i]
+            if i >= half {
+                p.speedMps = late[i].speedMps
+                p.course = late[i].course
+            }
+            return p
+        }
+        let result = LeanEstimator.run(points: mixed, motion: motion(r))
+        XCTAssertEqual(result.stages.map(\.verdict), [.fixed])
+        XCTAssertFalse(try XCTUnwrap(result.analysis.right).isEstimate)
+        XCTAssertEqual(try XCTUnwrap(result.analysis.right).degrees, 32, accuracy: 2)
+    }
+
+    func testSlowCornerIsMeasuredByTheGyroscopeOnly() throws {
+        // 時速 14 公里的路口轉彎：GPS 的方向不準、不估計，固定的手機照樣量得到
+        var r = ride(right: 20, left: 18)
+        r.straight(6, to: 15)
+        r.straight(8, to: 4)
+        r.corner(24, seconds: 7)
+        r.straight(5, to: 4)
+        r.straight(8, to: 0.01)
+        let p = points(r)
+        let mounted = LeanEstimator.analyse(points: p, motion: motion(r))
+        let right = try XCTUnwrap(mounted.right)
+        XCTAssertFalse(right.isEstimate)
+        XCTAssertEqual(right.degrees, 24, accuracy: 1.5)
+        XCTAssertEqual(right.speedKmh, 14.4, accuracy: 1)
+        let track = try XCTUnwrap(mounted.track)
+        XCTAssertEqual(try XCTUnwrap(track.value(at: right.time)).degrees, 24, accuracy: 2)
+        XCTAssertNil(LeanEstimator.analyse(points: p, motion: []).track?.value(at: right.time))
+        // 停著的時候還是沒有數字
+        XCTAssertNil(track.value(at: p[p.count - 1].time))
+    }
+
     func testPeakPositionIsInsideThatCorner() throws {
         let r = ride(), p = points(r)
         let left = try XCTUnwrap(LeanEstimator.analyse(points: p, motion: motion(r)).left)

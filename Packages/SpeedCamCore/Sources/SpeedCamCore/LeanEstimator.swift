@@ -4,7 +4,8 @@ import Foundation
 public struct LeanAnalysis: Codable, Equatable, Sendable {
     /// 算法或門檻改了就加一；原始感測器資料還在的紀錄會重算。
     /// 2：加上每秒一筆的傾角（回放用），最大傾角的算法沒變。
-    public static let currentVersion = 2
+    /// 3：第一次用實車資料修正：停著裝卸手機不再當成口袋、GPS 忽快忽慢不再當成對不上、慢速也算。
+    public static let currentVersion = 3
 
     /// 數字怎麼來的，畫面照這個說明。
     public enum Method: String, Codable, Sendable {
@@ -117,15 +118,18 @@ public struct LeanTrack: Codable, Equatable, Sendable {
 ///   以固定為主：有明確跡象才當作口袋，資料不夠的項目不判。
 /// - 手機中途裝上手機架時，直行的重力方向會變，分成前後兩種安裝狀態各自校正、各自判斷。
 ///
-/// 門檻是用模擬資料調的（2026-12-28），還沒有實車的陀螺儀資料；測試用合成騎乘核對和 Python 試算一致。
+/// 門檻先用模擬資料調（2026-12-28），再用一趟兩支手機的實車資料修正（2026-12-31）：兩支的陀螺儀傾角差中位數 0.7 度。
+/// 測試用合成騎乘核對和 Python 試算一致。
 public enum LeanEstimator {
     typealias Vector = SIMD3<Double>
 
     static let gravity = 9.80665
     /// 輪胎有寬度，車身要比理論值多傾一點，重機約一成。
     static let tyre = 1.1
-    /// 低於這個車速不算過彎：GPS 的方向不準，轉龍頭也會被當成傾角。
+    /// 低於這個車速 GPS 的方向不準，不用來估計傾角，也不拿來判斷手機有沒有固定。
     static let ridingMps = SpeedUnit.mps(fromKmh: 20)
+    /// 陀螺儀可以算到更慢（路口轉彎）；再慢就分不出是轉龍頭還是傾斜。
+    static let slowMps = SpeedUnit.mps(fromKmh: 10)
     /// 相鄰定位超過這個間隔就當作中斷，和 `RideStatistics` 相同。
     static let maximumInterval = 2.6
     /// 積分與穩定過彎關係各占一半的時間（秒）。
@@ -402,6 +406,8 @@ private extension LeanEstimator {
 
         /// 每秒的騎乘狀態，以及依停車和手機方向切出的安裝狀態。
         struct Layout {
+            /// GPS 比實際慢幾秒。
+            var delay = 0.0
             var speed: [Double] = []
             var lean: [Double] = []
             var acceleration: [Double] = []
@@ -425,7 +431,7 @@ private extension LeanEstimator {
 
         /// `delay`：GPS 比實際慢幾秒。
         func layout(delay: Double) -> Layout {
-            var out = Layout()
+            var out = Layout(delay: delay)
             let shifted = centers.map { $0 + delay }
             out.speed = track.sample(track.speed, at: shifted)
             out.lean = track.sample(track.lean, at: shifted)
@@ -516,9 +522,10 @@ private extension LeanEstimator {
             if delay != 0.5 { layout = self.layout(delay: delay) }
             let speed = track.sample(track.speed, at: time.map { $0 + delay })
             var lean = [Double](repeating: .nan, count: time.count)
-            let stages = layout.stages.map { self.stage($0, layout, speed: speed, lean: &lean) }
+            var steady = lean
+            let stages = layout.stages.map { self.stage($0, layout, speed: speed, lean: &lean, steady: &steady) }
 
-            let readings = self.readings(stages, lean: lean, speed: speed, delay: delay)
+            let readings = self.readings(stages, lean: lean, steady: steady, speed: speed, delay: delay)
             var estimate = LeanEstimator.smoothed(track.lean)
             var used: (gyroscope: Int, pocket: Int, short: Int, missing: Int) = (0, 0, 0, 0)
             for i in track.time.indices {
@@ -552,8 +559,8 @@ private extension LeanEstimator {
 
         // MARK: 一種安裝狀態
 
-        /// 校正手機方向、算出這段的傾角（寫進 `lean`），並檢查手機有沒有自己在動。
-        func stage(_ group: Group, _ layout: Layout, speed: [Double], lean: inout [Double]) -> Stage {
+        /// 校正手機方向、算出這段的傾角（寫進 `lean`；只看轉向速度的寫進 `steady`），並檢查手機有沒有自己在動。
+        func stage(_ group: Group, _ layout: Layout, speed: [Double], lean: inout [Double], steady: inout [Double]) -> Stage {
             let range = seconds(of: group, in: layout)
             var out = Stage(seconds: (firstSecond + range.lowerBound)..<(firstSecond + range.upperBound))
             let straight = range.filter { layout.isStraight[$0] }
@@ -637,7 +644,11 @@ private extension LeanEstimator {
             let axis = out.forwardError < 20 ? out.forward : nil
 
             let low = index(of: Double(out.seconds.lowerBound)), high = index(of: Double(out.seconds.upperBound))
-            let phi = solve(low..<high, up: up, forward: axis, zero: zero, speed: speed)
+            for i in low..<high {
+                let turn = LeanEstimator.dot(motion[i].rotation - zero, up)
+                steady[i] = LeanEstimator.steadyLean(-speed[i].or(0) * turn / LeanEstimator.gravity)
+            }
+            let phi = solve(low..<high, up: up, forward: axis, zero: zero, speed: speed, steady: Array(steady[low..<high]))
             for i in low..<high { lean[i] = speed[i].isFinite ? phi[i - low] : .nan }
 
             check(&out, group, layout, range: range, straight: straight, axis: axis, lean: lean, samples: low..<high)
@@ -656,12 +667,12 @@ private extension LeanEstimator {
         }
 
         /// 一段動作資料的傾角（弧度）。`forward` 是 nil 時只用穩定過彎的關係。
-        private func solve(_ range: Range<Int>, up: Vector, forward: Vector?, zero: Vector, speed: [Double]) -> [Double] {
+        private func solve(_ range: Range<Int>, up: Vector, forward: Vector?, zero: Vector, speed: [Double],
+                           steady: [Double]) -> [Double] {
+            guard let forward else { return moving(steady) }
             let spin = range.map { motion[$0].rotation - zero }
             let v = range.map { speed[$0].or(0) }
             let turn = spin.map { LeanEstimator.dot($0, up) }
-            let steady = zip(v, turn).map { LeanEstimator.steadyLean(-$0 * $1 / LeanEstimator.gravity) }
-            guard let forward else { return moving(steady) }
             let roll = spin.map { LeanEstimator.dot($0, forward) }
             let side = LeanEstimator.cross(up, forward)
             let steps = range.map { i -> Double in i == range.lowerBound ? 0 : time[i] - time[i - 1] }
@@ -708,19 +719,24 @@ private extension LeanEstimator {
             let phi = LeanEstimator.smoothed(zip(sum, n).map { total, count -> Double in count >= 6 ? total / count : .nan })
             func phiAt(_ second: Int) -> Double { phi[second - range.lowerBound] }
 
-            let compared = range.filter { i -> Bool in
-                let gps = layout.lean[i], own = phiAt(i)
-                guard gps.isFinite, own.isFinite, layout.speed[i].or(0) > SpeedUnit.mps(fromKmh: 25) else { return false }
-                return max(abs(gps), abs(own)) > GeoMath.rad(10)
-            }
-            out.comparedSeconds = compared.count
-            if !compared.isEmpty {
-                out.gpsDifference = GeoMath.deg(LeanEstimator.median(compared.map { abs(phiAt($0) - layout.lean[$0]) }) * 1.48)
+            // 有的手機 GPS 方向忽快忽慢（iPhone 7 高速時慢 1～2 秒）：往後挪著比，取最吻合的那個
+            for step in 0..<5 {
+                let gps = step == 0 ? layout.lean : track.sample(track.lean, at: centers.map { $0 + layout.delay + Double(step) * 0.5 })
+                let compared = range.filter { i -> Bool in
+                    let own = phiAt(i)
+                    guard gps[i].isFinite, own.isFinite, layout.speed[i].or(0) > SpeedUnit.mps(fromKmh: 25) else { return false }
+                    return max(abs(gps[i]), abs(own)) > GeoMath.rad(10)
+                }
+                guard compared.count >= (step == 0 ? 1 : 15) else { continue }
+                let difference = GeoMath.deg(LeanEstimator.median(compared.map { abs(phiAt($0) - gps[$0]) }) * 1.48)
+                guard out.comparedSeconds == 0 || difference < out.gpsDifference else { continue }
                 var product = 0.0, size = 0.0
                 for i in compared {
-                    product += phiAt(i) * layout.lean[i]
-                    size += layout.lean[i] * layout.lean[i]
+                    product += phiAt(i) * gps[i]
+                    size += gps[i] * gps[i]
                 }
+                out.comparedSeconds = compared.count
+                out.gpsDifference = difference
                 out.gpsSlope = product / size
             }
 
@@ -737,7 +753,10 @@ private extension LeanEstimator {
                 let still = straight.map(tiltAt).filter(\.isFinite)
                 let center = LeanEstimator.median(still)
                 let shake = LeanEstimator.median(still.map { abs($0 - center) }) * 1.48
-                let bends = range.filter { tiltAt($0).isFinite && abs(phiAt($0).or(0)) > GeoMath.rad(12) }
+                // 只看騎乘中：停著裝上、拿下手機時晃得很大，不是過彎（2026-12-31 實車因此整趟被當成口袋）
+                let bends = range.filter {
+                    layout.speed[$0].or(0) > LeanEstimator.ridingMps && tiltAt($0).isFinite && abs(phiAt($0).or(0)) > GeoMath.rad(12)
+                }
                 out.bendSeconds = bends.count
                 if !bends.isEmpty {
                     var product = 0.0, size = 0.0, rest = 0.0
@@ -773,21 +792,27 @@ private extension LeanEstimator {
 
         // MARK: 給使用者看的傾角
 
-        /// 固定的那幾段：平均約半秒，超過 15 度的還要 GPS 前後 2 秒內也往同一邊傾（四成以上）才採用。
-        func readings(_ stages: [Stage], lean: [Double], speed: [Double], delay: Double) -> [Reading] {
+        /// 固定的那幾段：平均約半秒，超過 15 度的還要 GPS 前後 2 秒內也往同一邊傾（四成以上）才採用；
+        /// 20 km/h 以下 GPS 沒有轉向值，改看前後 1 秒自己量到的轉向撐不撐得起這個角度。
+        func readings(_ stages: [Stage], lean: [Double], steady: [Double], speed: [Double], delay: Double) -> [Reading] {
             var out: [Reading] = []
             let gps = track.time.indices.filter { track.lean[$0].isFinite }.map { (time: track.time[$0] - delay, lean: track.lean[$0]) }
             var start = 0
             for stage in stages where stage.verdict == .fixed {
                 let low = index(of: Double(stage.seconds.lowerBound)), high = index(of: Double(stage.seconds.upperBound))
                 guard high - low >= 5 else { continue }
-                for i in (low + 2)..<(high - 2) where speed[i] > LeanEstimator.ridingMps && time[i + 2] - time[i - 2] < 0.75 {
+                for i in (low + 2)..<(high - 2) where speed[i] > LeanEstimator.slowMps && time[i + 2] - time[i - 2] < 0.75 {
                     let value = LeanEstimator.mean(Array(lean[(i - 2)...(i + 2)]))
                     guard value.isFinite else { continue }
                     if abs(value) > GeoMath.rad(15) {
                         while start < gps.count, gps[start].time < time[i] - 2 { start += 1 }
                         let near = gps[start...].prefix { $0.time <= time[i] + 2 }.map { copysign(1, value) * $0.lean }.max()
-                        guard let near, near >= 0.4 * abs(value) else { continue }
+                        let needed = 0.4 * abs(value)
+                        if near ?? -.infinity < needed {
+                            guard speed[i] <= LeanEstimator.ridingMps else { continue }
+                            let around = (index(of: time[i] - 1)..<time.count).prefix { time[$0] <= time[i] + 1 }.map { steady[$0] }
+                            guard copysign(1, value) * LeanEstimator.mean(around) >= needed else { continue }
+                        }
                     }
                     out.append(Reading(time: time[i] + delay, lean: value, speed: speed[i]))
                 }
