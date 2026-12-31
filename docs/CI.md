@@ -18,7 +18,7 @@ gh workflow run build-ipa.yml --repo sigma449/speed_camera_warning --ref copilot
 Linux 準備 ci-data（公路局 7040 被擋就在 1 分鐘內停止）
   → Linux Swift＋Python（平行，兩者都必須成功）
     → 兩台 Mac 平行：ios26；replay-ios15 依序做 1108／1107／tunnels 回放、IPA、iOS 15
-      （沒分到 Mac 就在同一輪再要，最多四次）
+      （沒分到 Mac 就在同一輪再要，最多四次，第四次改要 Intel 的）
       → summary：全部有同 commit、同資料的成功證據，再開一次 IPA 核對，才發布 SpeedCam-ipa
 ```
 
@@ -33,8 +33,11 @@ GitHub 的 Mac 不夠用時，工作等 15 分鐘還沒分到就會被丟掉，`
 
 - 只要兩台。`ios26` 自己一台，其餘五項在 `replay-ios15` 依序做；其中一項失敗仍做完其他項，整個工作算失敗。
 - `ios26-2`／`-3`／`-4`、`replay-ios15-2`／`-3`／`-4` 只在前一次是 `abandoned` 時才會跑；**真的失敗不重試**。一般 CI 的 `ios-build` 也一樣。
+- 第四次改要 Intel 的 Mac（`macos-26-intel`，另一批機器，幾秒就分到）。裝的是同樣的 Xcode 與模擬器，但慢兩倍以上，所以只當最後備用。
+  2026-12-31 只看過 iOS 15 的兩張圖和平常相同；iOS 26、回放與 IPA 在 Intel 上的第一次試跑是 run 52900348482，結果還沒核對。
 - 四次都沒分到，`summary` 失敗；用 `gh run rerun --job 最後那次的 JOB_ID` 只補那一台，**不要用 `--failed`**，那會把另一台已經做完的也重做。
-- 急著要的話，台灣時間 11～17 點開始最容易分到。
+- 台灣時間 11～17 點開始最容易分到。晚上不想等的話，加 `-f machine=macos-26-intel` 整輪都用 Intel（完整驗收、只打包 IPA、`ios15-test.yml` 都可以）；
+  和平常那種是不同的 concurrency group，兩輪可以同時跑，不會互相取消。
 
 所有 checkout 固定到該次 `github.sha`，不是執行到一半再讀分支最新版本。
 資料只準備一次；所有消費端下載同 run 的 `ci-data`，並核對 prepare job 傳出的 manifest SHA-256。
@@ -370,7 +373,7 @@ H5（使用者 2026-11-16 決定）讓闖紅燈也走兩段；RouteProbe 的相�
 
 | 命令或條件 | 現在的行為／與原本的差異 |
 |---|---|
-| `timeout-minutes`／env | `_macos.yml` 各工作共用 job 100、主步驟 85 分鐘，留收證據時間；同一組截圖依機器快慢可差 20 分鐘，`all` 約 50 分鐘。task／label／SHA／manifest／情境／mode／cases／runs／acceptance 明確傳入 |
+| `timeout-minutes`／env | `_macos.yml` 各工作共用 job 100、主步驟 85 分鐘（Intel 是 240／225），留收證據時間；同一組截圖依機器快慢可差 20 分鐘，`all` 約 50 分鐘。task／label／SHA／manifest／情境／mode／cases／runs／acceptance 明確傳入 |
 | checkout `ref: github.sha` | 每台 runner 固定同個 commit；不再各自讀可能移動的 branch |
 | `setup-python` | 明確 Python 3.12，不依 runner 預設版本 |
 | download `ci-data` 的 `if` | iOS／IPA／replay 才取同輪包；stress、plan、compare 不抓資料 |
@@ -399,7 +402,7 @@ H5（使用者 2026-11-16 決定）讓闖紅燈也走兩段；RouteProbe 的相�
 | 內嵌 Python 檢查 cases | 必須是 repo `scripts/ci` 內既存 JSON，不能跳到任意檔案 |
 | `export DATA_BUILD_LOG` | replay 檢查器收到的就是同輪資料來源／行向報告 |
 | `route-probe.sh`／`exit 0` | 子命令失敗先由 `set -e` 退出；只有成功才到 exit，不是無條件成功 |
-| `brew install xcodegen`／`xcodegen generate` | 保留實際產專案，不用舊 xcodeproj 或 DerivedData 快取取代建置 |
+| `install-xcodegen.sh`／`xcodegen generate` | 官方編好的固定版本，核對 SHA-256；抓不到、對不上或不能執行才用 `brew`（Intel 的 brew 要自己編譯 8 分鐘）。保留實際產專案，不用舊 xcodeproj 或 DerivedData 快取取代建置 |
 | CONFIGURATION／SDK／DESTINATION | iOS26／stress 為 Debug Simulator；iOS15 為 Release Simulator；IPA 為 Release iPhoneOS |
 | `COMMAND=(xcodebuild ...)` | 保留 SpeedCam scheme（含 Widget）、unsigned、derivedDataPath；新增完整 `build.xcresult` |
 | IPA signing 參數 | 延用 `CODE_SIGNING_REQUIRED=NO`／空 identity，不變成簽署發版 |
@@ -407,7 +410,7 @@ H5（使用者 2026-11-16 決定）讓闖紅燈也走兩段；RouteProbe 的相�
 | `APP_PATH` | 依實際 Configuration／SDK 決定，不共用 Debug／Release 二進位 |
 | ios26 `screenshots.sh` | 傳情境，保留各情境原等待、最窄／大字及新舊地圖 |
 | ios15 `check-min-os` | Release App 先驗最低版本及強連結相容性 |
-| ios15 `install-ios15-runtime` | 原冷安裝腳本不改；B09 快取暫緩，沒有拿新版系統冒充 iOS15 |
+| ios15 `install-ios15-runtime` | 建置前就在背景開始，和建置重疊；安裝包直接解到定位、不重新打包（2026-12-31），要用時 `wait_for_ios15` 才等它，失敗就停。B09 快取暫緩，沒有拿新版系統冒充 iOS15 |
 | ios15 `ios15-run.sh` | 真 iPhone7／iOS15.5 模擬器，傳情境並嚴格驗存活／搜尋完成 |
 | stress `search-stress.sh` | 傳 runs；任一輪未完成或無法確認便非零 |
 | IPA `mkdir`／`cp -R` | 由本次 Release App 建 Payload，不拿以前 IPA |
