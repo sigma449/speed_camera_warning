@@ -16,30 +16,7 @@ mkdir -p "${OUT}"
 source "$(dirname "${BASH_SOURCE[0]}")/simulator-checks.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/simulator-capture.sh"
 
-# 挑一台可用的 iPhone 模擬器（優先 iOS 26 以上）
-UDID=$(xcrun simctl list devices available -j | python3 -c '
-import json, sys, re
-data = json.load(sys.stdin)["devices"]
-best = None
-for runtime, devices in data.items():
-    m = re.search(r"iOS-(\d+)-(\d+)", runtime)
-    if not m:
-        continue
-    ver = (int(m.group(1)), int(m.group(2)))
-    if ver < (26, 0):
-        continue
-    for d in devices:
-        if d["name"].startswith("iPhone") and "Pro Max" not in d["name"]:
-            if best is None or ver > best[0]:
-                best = (ver, d["udid"], d["name"])
-if best:
-    print(best[1])
-')
-if [[ -z "${UDID}" ]]; then
-  echo "::error::找不到 iOS 26 以上的 iPhone 模擬器"
-  xcrun simctl list devices available
-  exit 1
-fi
+UDID=$(bash "$(dirname "${BASH_SOURCE[0]}")/pick-iphone.sh")
 echo "使用模擬器 ${UDID}"
 printf '%s\n' "${UDID}" > "${OUT}/simulator-udid.txt"
 
@@ -85,13 +62,13 @@ if selected smoke; then
   sleep 8
   shot "14-settings-language"
   launch_app -autoStartCruise NO -gallery -galleryBanners -galleryBannerPair camera -galleryWidth 375
-  sleep 8
+  sleep 3
   shot "29-banners-navigation-camera-375"
   launch_app -autoStartCruise NO -gallery -galleryBanners -galleryBannerPair section -galleryWidth 375
-  sleep 8
+  sleep 3
   shot "30-banners-navigation-section-375"
   launch_app -autoStartCruise NO -gallery -galleryStale -galleryLock
-  sleep 8
+  sleep 3
   shot "27-stale-activity-lock"
 fi
 
@@ -102,67 +79,67 @@ sleep 10
 shot "01-live-activity-gallery"
 # 預覽頁比一個畫面長，另外拍中段（170 pt 的導航與巡航）和底部（240×100 pt、鎖定畫面）
 launch_app -gallery -galleryMiddle
-sleep 8
+sleep 3
 shot "01b-live-activity-gallery-middle"
 launch_app -gallery -galleryBottom
-sleep 8
+sleep 3
 shot "01c-live-activity-gallery-bottom"
 # 手機橫幅的各種狀態（展示模式不一定碰得到，文字也比真實資料短）
 launch_app -gallery -galleryBanners
-sleep 8
+sleep 3
 shot "01d-banners-top"
 launch_app -gallery -galleryBanners -galleryBottom
-sleep 8
+sleep 3
 shot "01e-banners-bottom"
 # 鎖定畫面和動態島展開的各種狀態
 launch_app -gallery -galleryLock
-sleep 8
+sleep 3
 shot "01f-lock-top"
 launch_app -gallery -galleryLock -galleryBottom
-sleep 8
+sleep 3
 shot "01g-lock-bottom"
 launch_app -autoStartCruise NO -gallery -galleryStale -galleryLock
-sleep 8
+sleep 3
 shot "27-stale-activity-lock"
 launch_app -autoStartCruise NO -gallery -galleryStale
-sleep 8
+sleep 3
 shot "28-stale-activity-small"
 launch_app -autoStartCruise NO -gallery -galleryBanners -galleryBannerPair camera -galleryWidth 375
-sleep 8
+sleep 3
 shot "29-banners-navigation-camera-375"
 launch_app -autoStartCruise NO -gallery -galleryBanners -galleryBannerPair camera -galleryWidth 375 -bannerCombine badge
-sleep 8
+sleep 3
 shot "29b-banners-navigation-camera-badge-375"
 launch_app -autoStartCruise NO -gallery -galleryBanners -galleryBannerPair section -galleryWidth 375
-sleep 8
+sleep 3
 shot "30-banners-navigation-section-375"
 launch_app -autoStartCruise NO -gallery -galleryBanners -galleryBannerPair zero -galleryWidth 390
-sleep 8
+sleep 3
 shot "31-banners-navigation-zero-390"
 launch_app -autoStartCruise NO -gallery -galleryBanners -galleryBannerPair rerouting -galleryWidth 390
-sleep 8
+sleep 3
 shot "32-banners-rerouting-camera-390"
 launch_app -autoStartCruise NO -gallery -galleryBanners -galleryBannerPair overspeed -galleryWidth 375
-sleep 8
+sleep 3
 shot "49-banners-navigation-overspeed-375"
 launch_app -autoStartCruise NO -gallery -galleryBanners -galleryBannerPair overspeed -galleryWidth 375 -bannerCombine badge
-sleep 8
+sleep 3
 shot "49b-banners-navigation-overspeed-badge-375"
 xcrun simctl ui "${UDID}" content_size accessibility-large || echo "::warning::無法切換放大文字"
 launch_app -autoStartCruise NO -gallery -galleryBanners -galleryBannerPair camera -galleryWidth 375
-sleep 8
+sleep 3
 shot "33-banners-navigation-camera-large-text-375"
 launch_app -autoStartCruise NO -gallery -galleryBanners -galleryBannerPair camera -galleryWidth 375 -bannerCombine badge
-sleep 8
+sleep 3
 shot "33b-banners-navigation-camera-badge-large-text-375"
 launch_app -autoStartCruise NO -gallery -galleryBanners -galleryBannerPair section -galleryWidth 375
-sleep 8
+sleep 3
 shot "34-banners-navigation-section-large-text-375"
 launch_app -autoStartCruise NO -gallery -galleryBanners -galleryBannerPair overspeed -galleryWidth 375
-sleep 8
+sleep 3
 shot "50-banners-navigation-overspeed-large-text-375"
 launch_app -autoStartCruise NO -gallery -galleryBanners -galleryBannerPair overspeed -galleryWidth 375 -bannerCombine badge
-sleep 8
+sleep 3
 shot "50b-banners-navigation-overspeed-badge-large-text-375"
 xcrun simctl ui "${UDID}" content_size large || echo "::warning::無法還原文字大小"
 fi
@@ -376,10 +353,10 @@ shot "40-map-selected-place-legacy"
 fi
 if selected gallery; then
 launch_app -autoStartCruise NO -gallery -galleryPlaces
-sleep 8
+sleep 3
 shot "41-map-place-card-states-top"
 launch_app -autoStartCruise NO -gallery -galleryPlaces -galleryBottom
-sleep 8
+sleep 3
 shot "42-map-place-card-states-bottom"
 fi
 

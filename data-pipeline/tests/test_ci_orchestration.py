@@ -179,6 +179,31 @@ def test_failed_xcode_producer_is_nonzero_and_keeps_complete_log(tmp_path):
     assert log.startswith("FULL-FIRST\n") and log.endswith("FULL-LAST\n") and "error: expected" in log
 
 
+@pytest.mark.parametrize("task,screenshots,booted", [("ios26", "full", True), ("ios26", "none", False), ("ios15", "full", False)])
+def test_simulator_boots_while_the_app_is_still_building(tmp_path, task, screenshots, booted):
+    """iOS 26 模擬器開機和建置同時進行，不是建置完才開；不拍照或用不到就不開。"""
+    tools, environment = shell_workspace(tmp_path)
+    for name in ("brew", "xcodegen"):
+        tool(tools, name, "exit 0")
+    tool(tools, "xcrun", '''if [[ "$2" == list ]]; then
+  echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-26-0": [{"name": "iPhone 17", "udid": "test-device"}]}}'
+else
+  echo "$*" >> simulator-calls
+fi''')
+    # 建置要等到模擬器已經開始開機才結束；改回先建置再開機，這裡就等不到
+    tool(tools, "xcodebuild", '''for attempt in {1..100}; do
+  if [[ -f simulator-calls || "${EXPECT_BOOT}" == no ]]; then exit 42; fi
+  command -p sleep 0.1
+done
+exit 43''')
+    environment.update(CI_TASK=task, CI_LABEL="boot-contract", CAPTURE_SCENARIOS=screenshots,
+                       EXPECT_BOOT="yes" if booted else "no")
+    result = bash("scripts/ci/macos-job.sh", cwd=tmp_path, env=environment)
+    assert result.returncode == 42, result.stdout + result.stderr
+    calls = tmp_path / "simulator-calls"
+    assert (calls.read_text(encoding="utf-8") if calls.exists() else "") == ("simctl boot test-device\n" if booted else "")
+
+
 def test_one_mac_does_every_part_and_still_fails_when_one_part_failed(tmp_path):
     tools, environment = shell_workspace(tmp_path)
     (tmp_path / "scripts" / "ci" / "route-probe.sh").write_text(

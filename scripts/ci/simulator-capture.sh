@@ -8,15 +8,19 @@ mkdir -p "${LAUNCH_DIR}"
 # 巡航中的 App 被結束後，iOS 會在背景把它重新叫起來（背景定位）；這時直接 launch 只會把背景那個帶到前景，
 # 啟動參數不會生效。所以：
 # - 每次啟動前先結束兩次（中間等一下，把背景重新叫起來的那個也結束）
-# - 不需要巡航的截圖加上「-autoStartCruise NO」，就不會再被背景叫起來
+# - 不需要巡航的截圖加上「-autoStartCruise NO」，就不會再被背景叫起來；前一次是這樣開的預覽頁時，
+#   直接換成新的，不必結束兩次（每張省約 4 秒，兩版各約 150 張）
 # App 有畫面才回來，之後的 sleep 都從有畫面起算；太慢就留下證據、重新啟動，三次都不行就失敗。
 launch_app() {
   local attempt result
   for attempt in 1 2 3; do
-    xcrun simctl terminate "${UDID}" "${BUNDLE_ID}" 2>/dev/null || true
-    sleep 2
-    xcrun simctl terminate "${UDID}" "${BUNDLE_ID}" 2>/dev/null || true
-    sleep 1
+    if [[ "${LAST_LAUNCH:-}" != "-autoStartCruise NO -gallery"* ]]; then
+      xcrun simctl terminate "${UDID}" "${BUNDLE_ID}" 2>/dev/null || true
+      sleep 2
+      xcrun simctl terminate "${UDID}" "${BUNDLE_ID}" 2>/dev/null || true
+      sleep 1
+    fi
+    LAST_LAUNCH=""
     rm -f "${LAUNCH_DIR}/first-screen"
     # 地圖樣式預設「自動」會看時間切換深淺；截圖固定淺色才能互相比較（App 取第一個 -mapStyle，各步驟可另外指定）。
     result=$(SIMCTL_CHILD_SPEEDCAM_FIRST_SCREEN="${PWD}/${LAUNCH_DIR}/first-screen" \
@@ -28,6 +32,7 @@ launch_app() {
       return 1
     fi
     if python3 "${LAUNCH_CHECK}" wait "${LAUNCH_DIR}" "${APP_PID}" "${UDID}" --arguments="$*"; then
+      LAST_LAUNCH="$*"
       return 0
     fi
   done

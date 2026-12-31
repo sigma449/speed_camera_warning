@@ -10,6 +10,11 @@ on:
       print-screenshots:
         type: boolean
         default: false
+      machine:
+        description: macos-26-intel 是另一批機器，用來試 arm64 不夠時能不能替代
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
 
 permissions:
   contents: read
@@ -30,3 +35,4 @@ jobs:
       manifest-sha: ${{ needs.data.outputs.manifest-sha }}
       screenshots: ${{ inputs.screenshots }}
       print-screenshots: ${{ inputs.print-screenshots }}
+      machine: ${{ inputs.machine }}

@@ -8,7 +8,7 @@ import zlib
 
 import pytest
 
-from ci_contract_helpers import ROOT, bash, fake_simulator
+from ci_contract_helpers import ROOT, bash, fake_simulator, shell_workspace
 from test_workflow_contract import script
 
 check = script("launch-check.py")
@@ -167,6 +167,36 @@ def test_run_fails_without_a_confirmed_picture(tmp_path, scenario, launched, rea
     assert reason in result.stdout and "已截圖" not in result.stdout
     assert len(launches) == launched
     assert bool(pictures) == (scenario != "never-ready"), "沒有畫面就不能拍"
+
+
+def test_only_pages_that_never_cruise_are_replaced_without_ending_the_app_twice(tmp_path):
+    """巡航中的 App 結束後會被背景叫起來，要結束兩次；前一次是不巡航的預覽頁，或正常啟動過，才可以直接換。"""
+    _, environment = shell_workspace(tmp_path)
+    result = bash("-c", '''
+OUT=screenshots UDID=device BUNDLE_ID=app READY=yes
+source scripts/ci/simulator-capture.sh
+xcrun() { echo "$2 ${*:5}" >> calls; if [[ "$2" == launch ]]; then echo "app: 7"; fi; }
+sleep() { echo sleep >> calls; }
+python3() { [[ "${READY}" == yes ]]; }
+launch_app -demo
+launch_app -autoStartCruise NO -gallery -galleryRide list
+launch_app -autoStartCruise NO -gallery -galleryRide empty
+launch_app -autoStartCruise NO -settings
+launch_app -gallery
+READY=no
+launch_app -autoStartCruise NO -gallery -galleryRide list || echo 三次都沒有畫面
+''', cwd=tmp_path, env=environment)
+    assert "三次都沒有畫面" in result.stdout, result.stdout + result.stderr
+    ended, launches = 0, []
+    for line in (tmp_path / "calls").read_text(encoding="utf-8").splitlines():
+        if line.startswith("launch "):
+            launches.append((line.removeprefix("launch ").split(" -mapStyle")[0].split("app ", 1)[1], ended))
+            ended = 0
+        else:
+            ended += line.startswith("terminate")
+    assert launches == [("-demo", 2), ("-autoStartCruise NO -gallery -galleryRide list", 2),
+                        ("-autoStartCruise NO -gallery -galleryRide empty", 0), ("-autoStartCruise NO -settings", 0),
+                        ("-gallery", 2), *[("-autoStartCruise NO -gallery -galleryRide list", 2)] * 3]
 
 
 def test_first_screen_marker_exists_only_in_simulator_builds():

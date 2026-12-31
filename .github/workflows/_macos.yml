@@ -34,13 +34,16 @@ on:
       acceptance:
         type: boolean
         default: false
+      machine:
+        type: string
+        default: macos-26
 
 permissions:
   contents: read
 
 jobs:
   run:
-    runs-on: macos-26
+    runs-on: ${{ inputs.machine }}
     timeout-minutes: 100
     env:
       CI_TASK: ${{ inputs.task }}

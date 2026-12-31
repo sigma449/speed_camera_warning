@@ -15,16 +15,31 @@ gh workflow run build-ipa.yml --repo sigma449/speed_camera_warning --ref copilot
 一次 run 的順序：
 
 ```text
-Linux 準備 ci-data
+Linux 準備 ci-data（公路局 7040 被擋就在 1 分鐘內停止）
   → Linux Swift＋Python（平行，兩者都必須成功）
-    → iOS 26、iOS 15、1108／1107／tunnels replay＋各自檢查器（平行）
-      → 全部成功才建置及上傳 IPA
-        → always 彙總結果、資料指紋與檢查器結論
+    → 兩台 Mac 平行：ios26；replay-ios15 依序做 1108／1107／tunnels 回放、IPA、iOS 15
+      （沒分到 Mac 就在同一輪再要，最多四次）
+      → summary：全部有同 commit、同資料的成功證據，再開一次 IPA 核對，才發布 SpeedCam-ipa
 ```
+
+**看結果只看 `summary` 這一項，不看整輪的紅勾或綠勾**：前一次沒分到 Mac 時，GitHub 會把整輪標成失敗，
+但後面那次分到、全部做完，`summary` 就會通過並發布 IPA。
+
+### 要不到 Mac 時怎麼辦（2026-12-31）
+
+GitHub 的 Mac 不夠用時，工作等 15 分鐘還沒分到就會被丟掉，`needs.<job>.result` 是 `abandoned`（23 次全都是，其他情形都不是）。
+2026-12-10～30 要了 216 次、86 次沒分到；台灣時間 11～17 點約 15%，20 點以後約 65%，12/22 以後特別嚴重。
+以前一次驗收要六台，任何一台沒分到都得等整輪跑完（約一小時）才能重跑。現在：
+
+- 只要兩台。`ios26` 自己一台，其餘五項在 `replay-ios15` 依序做；其中一項失敗仍做完其他項，整個工作算失敗。
+- `ios26-2`／`-3`／`-4`、`replay-ios15-2`／`-3`／`-4` 只在前一次是 `abandoned` 時才會跑；**真的失敗不重試**。一般 CI 的 `ios-build` 也一樣。
+- 四次都沒分到，`summary` 失敗；用 `gh run rerun --job 最後那次的 JOB_ID` 只補那一台，**不要用 `--failed`**，那會把另一台已經做完的也重做。
+- 急著要的話，台灣時間 11～17 點開始最容易分到。
 
 所有 checkout 固定到該次 `github.sha`，不是執行到一半再讀分支最新版本。
 資料只準備一次；所有消費端下載同 run 的 `ci-data`，並核對 prepare job 傳出的 manifest SHA-256。
 `skipped`、缺少或重複證據、不同 commit／資料指紋、檢查器失敗，都不算通過。
+IPA 在 Mac 上先存成 `ipa-candidate`（3 天），**不是驗收通過的版本**；`summary` 核對過內嵌資料與指紋才存成 `SpeedCam-ipa`。
 摘要寫入 `GITHUB_STEP_SUMMARY` 與 `acceptance-summary`；列 commit、資料點數／方向別區間數／類型數、
 各 job、三組檢查器及 `SpeedCam-ipa`。單獨存在 IPA artifact 不代替完整驗收結論。
 
@@ -71,7 +86,7 @@ iOS 26 對切斷的句子也回報「念完」，所以看多久停下來、不�
 ## 資料完整性與發布契約
 
 `data-bundle.py prepare` 先移除自己輸出目錄中的舊成功包，再執行真正的 `build_cameras.py`。
-產物是 `cameras.json`、`sources.json`、`data-build.log`、`manifest.json`；manifest 含 commit、
+產物是 `cameras.json`、`sources.json`、`data-build.log`、`manifest.json`，另留公路局原始檔 `mileposts-7040.csv.gz` 供日後核對；manifest 含 commit、
 產生時間、點數／區間數／各類型數、建置模式、來源健康狀態及前三檔的 SHA-256。
 消費端核對外部傳入的 manifest hash 與 commit，不能只相信包內自行宣告的值，也不重新抓資料。
 
@@ -92,7 +107,18 @@ iOS 26 對切斷的句子也回報「念完」，所以看多久停下來、不�
 缺必要資料時，非發布用途可以明示降級供 smoke；完整 CI、完整驗收、replay 和 IPA 都要求發布閘門。
 7040 降級不能靠相機數夠多、舊 repo JSON 或前一輪 artifact 補成可發布資料。
 
+**來源同時下載（2026-12-31）**：GitHub 的機器有十幾個政府網址每次都連不上（28 輪都一樣：高雄 8 個、臺中 2 個、澎湖 2 個、苗栗 2 個、新竹市、宜蘭），
+以前逐一等到逾時，資料步驟要 14～23 分鐘。現在互不相關的來源在背景同時下載（`sources.Background`），同一個網站最多兩個連線；
+取用、合併和 log 的順序都和逐一下載相同，用同一份錄下的回應讓新舊兩版各跑一次，結果逐字相同。
+測試一律不能連外（`tests\conftest.py`），漏掉替身會直接失敗。
+公告門牌／桿號的四份官方原檔（300 多 MB）只在有新地址時才下載：平常要查的一百多個，核對過的快照都有答案，
+重抓的答案也相同（2026-12-31 比過三份；新北門牌因原檔少 36 列，本來每次都退回快照）。每週更新資料時加 `--recheck-addresses` 完整重抓比對。
+
+**重跑會不會拿到舊資料**：同名 artifact 有兩份時，GitHub 挑編號最大的，不一定最新（2026-12-31 真的拿到前一次失敗留下的空包，
+manifest 不符被擋下）。所以沒成功的資料包另外叫 `ci-data-failed-次數`。整輪重跑（不加 `--failed`）會有兩份成功的 `ci-data`，一樣可能對不上，請避免。
+
 **`data / prepare` 因 7040 擋下時，隔一下重跑**：公路局網站會擋掉一部分 GitHub 機器，log 寫「7040 里程牌來源無法取得……來源回傳 HTML」。
+要發布的建置（`--release` → `--require-mileposts`）一開始就確認 7040，擋下就馬上停止，不再等其他來源。
 2026-12-24 同一時間兩輪，一輪被擋、另一輪拿到完整的 27,361 處；`gh run rerun RUN_ID --failed` 會換一台機器。
 使用者的 Windows 一直只拿到 HTML，**不能從本機試連來判斷來源有沒有恢復**（那天因此白等一小時）。
 
@@ -125,13 +151,15 @@ CI 的截圖 `auto`：App／Shared／Widget／`scripts/ci`／`project.yml` 改�
 | `all` | 242 張 | 165 張 |
 | `none` | 只建置，不宣稱畫面驗收 | 同左 |
 
-沒有縮短展示倒數或外部服務等待。UI-ready 缺失仍警告拍圖；**App 存活查不到、程序被換掉或截圖失敗則失敗**。
+展示倒數和等外部服務（地圖、路線、搜尋）的時間沒有縮短。UI-ready 缺失仍警告拍圖；**App 存活查不到、程序被換掉或截圖失敗則失敗**。
 PNG 存在不代表 App 存活，也不代表人工看圖、POI／長按手勢、語音或 CarPlay 已驗收。
 
 **App 有畫面才開始拍（2026-12-24）**：iOS 26 模擬器剛開機的前十分鐘，偶爾有 1～2 次啟動要十幾秒才有畫面；以前從下啟動指令起固定等 8～10 秒就拍，
 會拍到全白或主畫面，程序還在所以存活檢查照樣通過（12 月有 8 個版本的截圖遇過，全白 13 張、主畫面 1 張，都在最前面的 `01*`）。
 現在 App 的第一個畫面送出後會把程序編號寫進 `screenshots/launch/first-screen`（路徑由環境變數 `SPEEDCAM_FIRST_SCREEN` 指定，只在模擬器編譯，IPA 不含）；
 兩版共用的 `launch_app`（`scripts\ci\simulator-capture.sh`）等到這個記號才回來，**之後的 `sleep` 都從有畫面起算**。
+巡航中的 App 被結束後會被 iOS 在背景叫起來，所以啟動前要先結束兩次、等 3 秒；前一次是 `-autoStartCruise NO -gallery` 的預覽頁就不會，
+2026-12-31 起直接換成新的，兩版各約 150 張、每張省約 4 秒。固定的預覽頁有畫面後等 2～3 秒就拍（第一張等 10 秒）。
 超過 10 秒沒有畫面就收集證據、用同樣參數重新啟動；**三次都不行就失敗，不會拍**。每張先拍，再確認程序還是同一個、狀態列以下不是整片同一個顏色，任一不過就失敗；
 先拍是因為機器忙時光查一次程序就要 1～8 秒，先查會拍到後面的時刻。
 
@@ -297,8 +325,8 @@ gh run download RUN_ID --repo sigma449/speed_camera_warning -n SpeedCam-ipa -D b
 ```
 
 其他 artifact：`ci-data`（7 天）、`core-tests-evidence`／`pipeline-tests-evidence`、
-`ios26-evidence`／`ios15-evidence`／`replay-1108-evidence`／`replay-1107-evidence`／`replay-tunnels-evidence`／`ipa-evidence`
-（macOS 證據 14 天）、`search-stress`；獨立路線工作改從 `route-probe-evidence` 下載完整 route-probe 目錄。
+`ios26-evidence`、`replay-ios15-evidence`（macOS 證據 14 天；後者的 `evidence/` 下，三組回放、`ipa`、`ios15` 各一個資料夾，
+回放的 `replay.log`、`checker-result.json` 在各自的 `route-probe/`）、`ipa-candidate`（3 天）、`search-stress`；獨立路線工作改從 `route-probe-evidence` 下載完整 route-probe 目錄。
 IPA／資料與完整驗收摘要保留 30 天。非驗收 CI 摘要為 `ci-summary`。
 
 手動 concurrency 按 workflow／ref／測試組合區分；route-probe 額外含 mode 與 cases，三組 replay 不互相取消。
@@ -345,21 +373,24 @@ H5（使用者 2026-11-16 決定）讓闖紅燈也走兩段；RouteProbe 的相�
 | checkout `ref: github.sha` | 每台 runner 固定同個 commit；不再各自讀可能移動的 branch |
 | `setup-python` | 明確 Python 3.12，不依 runner 預設版本 |
 | download `ci-data` 的 `if` | iOS／IPA／replay 才取同輪包；stress、plan、compare 不抓資料 |
-| `args=()`／IPA `--release` | IPA 強制發布政策；其他消費端核對同輪包，完整驗收的 prepare 已先要求可發布 |
+| `args=()`／`--release` | IPA 與完整驗收強制發布政策；其他消費端核對同輪包 |
+| `parts`／`CI_PARTS` | `task: parts` 時，同一台 Mac 依序做的項目；各項的證據、`run.log` 與結果各自一份 |
 | `data-bundle.py verify ... --install` | 核 commit、外傳 manifest hash 及各檔 hash 後才安裝；刪掉 macOS 重新下載及 repo 舊資料退路 |
 | `mkdir`／`select-xcode.sh ... tee` | 保留原 Xcode 選擇，把 stdout／stderr 完整存 `xcode-selection.log`；pipefail 保留失敗 |
 | `macos-job.sh ... tee` | 共用實際執行本體，完整輸出存 `run.log`；非零不再被後續輸出掩蓋 |
 | `if: always()` 收集／record | 建置、啟動、截圖或檢查器失敗後仍嘗試取診斷；寫入當時 job 狀態、commit、manifest、情境、PNG 清單及 Python 版本 |
 | 可選 base64 的 `if` | 只有明確啟用才印縮圖，預設不增加大量 log |
 | 原始 PNG／搜尋 upload | always 保存已產出的內容，缺檔警告不是成功的 UI 證據 |
+| `ipa-candidate` upload | 完整驗收的 IPA 先留候選檔，等 `summary` 通過才發布；不是驗收通過的版本 |
 | `*-evidence` upload | 最後 always 上傳；包含完整建置 log、xcresult、工具版本、來源報告及整個 route-probe，不再只有 JSONL 或截圖前上傳 |
-| `SpeedCam-data`／`SpeedCam-ipa` 的 `if` | 僅 IPA job 成功才發布；資料先上傳、IPA 後上傳。完整驗收 caller 的 needs 再保證所有必要工作先通過 |
+| `SpeedCam-data`／`SpeedCam-ipa` 的 `if` | 只給單獨打包用（`task: ipa` 且成功）；資料先上傳、IPA 後上傳。完整驗收改由 `summary` 在全部通過後發布，順序相同 |
 
 ### `macos-job.sh` 每條執行路徑
 
 | 命令或條件 | 行為與退出碼 |
 |---|---|
 | `set -euo pipefail` | 未定義參數／命令失敗立即非零；tee 不吞 producer 失敗 |
+| `CI_TASK=parts` 迴圈 | 依序用同一支腳本做 `CI_PARTS` 的每一項（`replay-*` 是回放）；每項做完把 `build/route-probe` 收進自己的證據、收診斷、寫結果；有一項失敗，最後回 1 |
 | `case CI_TASK`／label 正規式 | 僅允許五種工作及小寫英數連字號 label，無效回 64 |
 | `EVIDENCE`／`mkdir` | 每個 label 各自留證據，不混三組 replay |
 | acceptance＋`none` | iOS26／15 完整驗收不能無截圖，回 64 |
@@ -394,6 +425,9 @@ H5（使用者 2026-11-16 決定）讓闖紅燈也走兩段；RouteProbe 的相�
 | `assert_running` 的三次查詢 | 保存 launchctl 輸出；本輪 PID＋bundle 才成功；程序缺失回 1、三次查不到回 2，另嘗試留失敗圖 |
 | `STRESS_START`／`check_search_finished` | JSON stdout 與 simctl stderr 分檔，保存真退出碼、列位元組數／PID／開始時間及錯誤片段；仍嚴格驗合法 JSON、本輪 PID／時間與完成訊息，完成後再查程序存活。空輸出、壞 JSON、查詢失敗或缺完成事件都不通過 |
 | search-stress `failures`／最後 exit | 拒絕非正整數 runs；失敗輪數大於零回 1，不被診斷 echo 蓋成 0 |
+| `pick-iphone.sh`＋背景 `simctl boot` | iOS 26 模擬器在建置前就開始開機（約兩分鐘），和建置重疊；挑哪一台的規則沒變，`screenshots.sh` 用同一支 |
+| `launch_app` 的 `LAST_LAUNCH` | 前一次是不巡航的預覽頁就直接換成新的，不先結束兩次；太慢要重新啟動時仍照原本的方式 |
+| `route-probe.sh` 的 `restore_language` | 回放把系統語言改成繁中，結束時改回原本的，免得影響同一台上新建的模擬器 |
 | `route-probe.sh` swiftc 新增 deadline 檔 | 只編進 macOS probe；沒有把新 SDK API 加進 App |
 | RouteProbe 指定車種 plan／replay 呼叫 | 整次 RoutePlanner.plan 最多 180 秒，包含實際車種重試路徑；底層原有 cancel handler 保留 |
 | 搜尋 resolve／各呼叫端 | 傳案名，60 秒期限；取消會呼叫該次 MKLocalSearch.cancel，不用搜尋中心冒充結果 |
