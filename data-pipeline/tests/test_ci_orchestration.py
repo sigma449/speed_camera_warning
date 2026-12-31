@@ -204,6 +204,18 @@ exit 43''')
     assert (calls.read_text(encoding="utf-8") if calls.exists() else "") == ("simctl boot test-device\n" if booted else "")
 
 
+def test_a_simulator_that_is_not_ready_yet_does_not_stop_the_build(tmp_path):
+    tools, environment = shell_workspace(tmp_path)
+    for name in ("brew", "xcodegen"):
+        tool(tools, name, "exit 0")
+    tool(tools, "xcrun", "echo CoreSimulator 還沒好 >&2; exit 3")
+    tool(tools, "xcodebuild", "echo 有開始建置; exit 42")
+    environment.update(CI_TASK="ios26", CI_LABEL="boot-contract", CAPTURE_SCENARIOS="full")
+    result = bash("scripts/ci/macos-job.sh", cwd=tmp_path, env=environment)
+    assert result.returncode == 42 and "有開始建置" in result.stdout, result.stdout + result.stderr
+    assert "等建置完再開機" in result.stdout
+
+
 def test_one_mac_does_every_part_and_still_fails_when_one_part_failed(tmp_path):
     tools, environment = shell_workspace(tmp_path)
     (tmp_path / "scripts" / "ci" / "route-probe.sh").write_text(

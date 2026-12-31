@@ -55,10 +55,14 @@ PY
   exit 0
 fi
 
-# 模擬器開機要兩分多鐘，剛開機時整台機器又特別忙；先在背景開機，和建置重疊
+# 模擬器開機要兩分多鐘，剛開機時整台機器又特別忙；先在背景開機，和建置重疊。
+# 只是為了省時間：這裡開不起來就算了，screenshots.sh 會再開一次，真的不行由它報錯
 if [[ "${CI_TASK}" == ios26 && "${CAPTURE_SCENARIOS:-smoke}" != none ]]; then
-  SIMULATOR=$(bash scripts/ci/pick-iphone.sh)
-  xcrun simctl boot "${SIMULATOR}" > "${EVIDENCE}/simulator-boot.log" 2>&1 &
+  if SIMULATOR=$(bash scripts/ci/pick-iphone.sh); then
+    xcrun simctl boot "${SIMULATOR}" > "${EVIDENCE}/simulator-boot.log" 2>&1 &
+  else
+    echo "::warning::還找不到模擬器，等建置完再開機"
+  fi
 fi
 
 brew install --quiet xcodegen
