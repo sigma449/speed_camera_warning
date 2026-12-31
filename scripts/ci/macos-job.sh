@@ -55,7 +55,11 @@ PY
   exit 0
 fi
 
+brew install --quiet xcodegen
+xcodegen generate
+
 # 模擬器開機要兩分多鐘，剛開機時整台機器又特別忙；先在背景開機，和建置重疊。
+# 要等工具裝好才開：2026-12-31 同時進行時，平常 7 秒的 brew 變成 200 秒。
 # 只是為了省時間：這裡開不起來就算了，screenshots.sh 會再開一次，真的不行由它報錯
 if [[ "${CI_TASK}" == ios26 && "${CAPTURE_SCENARIOS:-smoke}" != none ]]; then
   if SIMULATOR=$(bash scripts/ci/pick-iphone.sh); then
@@ -65,8 +69,6 @@ if [[ "${CI_TASK}" == ios26 && "${CAPTURE_SCENARIOS:-smoke}" != none ]]; then
   fi
 fi
 
-brew install --quiet xcodegen
-xcodegen generate
 CONFIGURATION=Debug
 SDK=iphonesimulator
 DESTINATION='generic/platform=iOS Simulator'

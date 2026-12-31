@@ -183,8 +183,9 @@ def test_failed_xcode_producer_is_nonzero_and_keeps_complete_log(tmp_path):
 def test_simulator_boots_while_the_app_is_still_building(tmp_path, task, screenshots, booted):
     """iOS 26 模擬器開機和建置同時進行，不是建置完才開；不拍照或用不到就不開。"""
     tools, environment = shell_workspace(tmp_path)
+    # 工具要先裝好：和開機同時進行時，平常 7 秒的 brew 變成 200 秒
     for name in ("brew", "xcodegen"):
-        tool(tools, name, "exit 0")
+        tool(tools, name, "command -p sleep 0.5; [[ ! -f simulator-calls ]] || exit 44")
     tool(tools, "xcrun", '''if [[ "$2" == list ]]; then
   echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-26-0": [{"name": "iPhone 17", "udid": "test-device"}]}}'
 else
