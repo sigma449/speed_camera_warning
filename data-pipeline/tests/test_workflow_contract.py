@@ -112,6 +112,16 @@ def test_only_one_linux_data_bundle_is_used_by_macos_and_tests():
             assert any(step.get("with", {}).get("ref") == "${{ github.sha }}" for step in steps)
 
 
+def test_a_rerun_cannot_pick_up_the_package_of_a_failed_attempt():
+    """同名的有兩份時 GitHub 挑編號最大的，不一定最新；2026-12-31 就因此拿到前一次只有 log 的空包。"""
+    steps = workflow("_prepare-data.yml")["jobs"]["prepare"]["steps"]
+    upload = next(step for step in steps if step.get("uses", "").startswith("actions/upload-artifact@"))
+    assert upload["if"] == "always()"
+    assert upload["with"]["name"] == (
+        "${{ steps.bundle.outcome == 'success' && 'ci-data' || format('ci-data-failed-{0}', github.run_attempt) }}")
+    assert next(step for step in steps if "data-bundle.py prepare" in step.get("run", ""))["id"] == "bundle"
+
+
 def test_ios_waits_for_both_linux_test_jobs():
     document = workflow("ci.yml")
     assert "tests" in document["jobs"]["ios-build"]["needs"]
@@ -209,3 +219,5 @@ def test_weekly_pr_uses_current_multisource_report():
     pr = next(step for step in steps if step.get("uses", "").startswith("peter-evans/create-pull-request@"))
     assert pr["with"].get("body-path") == "build/data-pr-body.md"
     assert any("data-pr-body.py" in step.get("run", "") for step in steps)
+    # 平常用核對過的門牌快照；每週這次一定要重抓官方原檔比對
+    assert "--release --recheck-addresses" in next(step for step in steps if step.get("id") == "bundle")["run"]

@@ -211,7 +211,19 @@ def fetch_roads(city: str, district: str, names: set[str], endpoint: str) -> dic
     return region
 
 
-def load_geocoder(requests: list[dict], *, offline=False, log=print) -> Geocoder:
+def _answers(rows: list[dict]) -> dict:
+    """每個門牌／桿號查到的座標；同一個鍵可能有好幾列。"""
+    answers: dict[tuple, set] = {}
+    for row in rows:
+        answers.setdefault((row["district"], row["key"]), set()).add((row["lat"], row["lon"]))
+    return answers
+
+
+def load_geocoder(requests: list[dict], *, offline=False, recheck=False, log=print) -> Geocoder:
+    """要查的門牌／桿號都在核對過的快照裡，就不重抓原檔（四份共 300 多 MB，GitHub 上要 5 分多鐘，只為了查一百多個）。
+
+    recheck：仍重抓原檔，和快照的答案比對；每週更新資料時用。
+    """
     addresses, saved_roads = {}, {}
     for name in ("addresses.json", "roads.json.gz"):
         try:
@@ -229,14 +241,18 @@ def load_geocoder(requests: list[dict], *, offline=False, log=print) -> Geocoder
     for spec in addresses.get("sources", []):
         required = {(d, k) for (c, d, kind), keys in wanted.items() if c == spec["city"] and kind == spec["kind"] for k in keys}
         if required:
-            # 四個原檔最大約 180 MB、互不相關，同時下載
-            needed.append((spec, required, None if offline else sources.Background(
+            answered = {(d, k) for c, d, kind, k in addresses.get("coverage", []) if c == spec["city"] and kind == spec["kind"]}
+            enough = required <= answered and not recheck and not offline
+            # 要下載時四個原檔同時下載，最大約 180 MB
+            needed.append((spec, required, answered, enough, None if offline or enough else sources.Background(
                 lambda _, spec=spec: _fetch_references(spec, wanted, addresses["areas"].get(spec["city"], {})))))
-    for spec, required, fetching in needed:
+    for spec, required, answered, enough, fetching in needed:
         saved = [r for r in addresses.get("records", []) if r["dataset"] == spec["dataset"]]
         rows = saved
         used_snapshot = True
-        if fetching:
+        if enough:
+            log(f"官方公告定位 {spec['dataset']}：要查的 {len(required)} 個都在核對過的快照裡（{spec['version']}），不重抓原檔")
+        elif fetching:
             try:
                 rows, count = fetching.result()
                 if count < spec.get("rawRows", 0):
@@ -246,11 +262,17 @@ def load_geocoder(requests: list[dict], *, offline=False, log=print) -> Geocoder
                     raise ValueError("既有已命中門牌／桿號從原檔消失，需人工確認版本")
                 used_snapshot = False
                 log(f"官方公告定位 {spec['dataset']}：掃描 {count} 列，保留 {len(rows)} 個候選座標")
+                before, after = _answers(saved), _answers(rows)
+                changed = sorted("".join(key) for key in required & answered if before.get(key) != after.get(key))
+                if changed:
+                    log(f"[警告] 官方公告定位 {spec['dataset']}：{len(changed)} 個門牌／桿號和快照不同，快照需要更新："
+                        + "、".join(changed[:10]))
             except (OSError, ValueError, KeyError, csv.Error, UnicodeError) as exc:
                 rows = saved
                 log(f"[警告] 官方公告定位 {spec['dataset']} 線上查核失敗：{exc}")
         if used_snapshot:
-            log(f"[警告] 官方公告定位 {spec['dataset']} 使用 repo 小型查中列快照（{spec['version']}；非即時）")
+            if not enough:
+                log(f"[警告] 官方公告定位 {spec['dataset']} 使用 repo 小型查中列快照（{spec['version']}；非即時）")
             coverage.update((normalize_address(c), d, kind, key) for c, d, kind, key in addresses.get("coverage", [])
                             if c == spec["city"] and kind == spec["kind"])
         else:

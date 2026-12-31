@@ -28,7 +28,8 @@ jobs:
         id: bundle
         env:
           COMMIT: ${{ github.sha }}
-        run: python3 scripts/ci/data-bundle.py prepare --commit "${COMMIT}" --release
+        # 平常的建置用核對過的門牌快照；每週這次重抓官方原檔比對
+        run: python3 scripts/ci/data-bundle.py prepare --commit "${COMMIT}" --release --recheck-addresses
       - name: 核對、安裝資料並產生來源／授權／回退說明
         env:
           COMMIT: ${{ github.sha }}

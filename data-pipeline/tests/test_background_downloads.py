@@ -108,6 +108,9 @@ def test_only_release_bundles_require_mileposts(monkeypatch, tmp_path, release):
     arguments = ["prepare", "--directory", str(tmp_path), "--commit", "a" * 40]
     assert bundle.main(arguments + (["--release"] if release else [])) == 1
     assert calls == [(tmp_path, "--require-mileposts") if release else (tmp_path,)]
+    calls.clear()
+    assert bundle.main(arguments + ["--recheck-addresses"]) == 1
+    assert calls == [(tmp_path, "--recheck-addresses")]
 
 
 def test_original_milepost_file_is_kept_only_when_it_is_data(monkeypatch, tmp_path):

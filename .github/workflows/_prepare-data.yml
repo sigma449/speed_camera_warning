@@ -42,7 +42,9 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ci-data
+          # 重跑後同名的有兩份時，GitHub 挑編號最大的，不一定是最新的；
+          # 沒成功的另外取名，後面的工作才不會拿到上一次留下的空包
+          name: ${{ steps.bundle.outcome == 'success' && 'ci-data' || format('ci-data-failed-{0}', github.run_attempt) }}
           path: build/ci-data/
           retention-days: 7
           if-no-files-found: warn

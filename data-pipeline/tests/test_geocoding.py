@@ -225,6 +225,41 @@ def test_snapshot_unknown_new_address_is_not_claimed_to_be_an_official_negative_
     assert g.locate("新北市", "新店區", "測試路102號").reason_code == "reference_unavailable"
 
 
+@pytest.mark.parametrize("numbers,recheck,downloads", [((100,), False, 0), ((100, 101), False, 0), ((100, 102), False, 1),
+                                                        ((100,), True, 1)])
+def test_official_files_are_downloaded_only_for_new_addresses_or_a_recheck(monkeypatch, numbers, recheck, downloads):
+    """快照查過的（含查無此號）不重抓 300 多 MB；有新地址，或每週核對時，才下載。"""
+    source = dict(dataset="168887", city="新北市", kind="door", version="11511")
+    saved = dict(sources=[source], areas={"新北市": {}}, records=[reference()],
+                 coverage=[["新北市", "新店區", "door", f"測試路{n}號"] for n in (100, 101)])
+    monkeypatch.setattr(refs, "_snapshot", lambda name: saved if name == "addresses.json" else dict(regions=[region()]))
+    monkeypatch.setattr(refs, "fetch_roads", lambda *args: region())
+    calls = []
+    monkeypatch.setattr(refs, "_fetch_references", lambda *args: calls.append(args) or (
+        [reference(), reference(key="測試路102號", lat=25.0005)], 100))
+    logs = []
+    requests = [dict(city="新北市", district="新店區", address=f"測試路{n}號") for n in numbers]
+    g = refs.load_geocoder(requests, recheck=recheck, log=logs.append)
+    assert len(calls) == downloads
+    assert {n: g.locate("新北市", "新店區", f"測試路{n}號").reason_code or "找到" for n in numbers} == {
+        n: "door_not_found" if n == 101 else "找到" for n in numbers}
+    assert any("不重抓原檔" in line for line in logs) == (downloads == 0)
+    assert not any("[警告]" in line for line in logs), logs
+
+
+def test_recheck_warns_when_the_official_file_no_longer_agrees_with_the_snapshot(monkeypatch):
+    source = dict(dataset="168887", city="新北市", kind="door", version="11511")
+    saved = dict(sources=[source], areas={"新北市": {}}, records=[reference()],
+                 coverage=[["新北市", "新店區", "door", "測試路100號"]])
+    monkeypatch.setattr(refs, "_snapshot", lambda name: saved if name == "addresses.json" else dict(regions=[region()]))
+    monkeypatch.setattr(refs, "fetch_roads", lambda *args: region())
+    monkeypatch.setattr(refs, "_fetch_references", lambda *args: ([reference(lat=25.0006)], 100))
+    logs = []
+    refs.load_geocoder([dict(city="新北市", district="新店區", address="測試路100號")], recheck=True, log=logs.append)
+    assert [line for line in logs if "[警告]" in line] == [
+        "[警告] 官方公告定位 168887：1 個門牌／桿號和快照不同，快照需要更新：新店區測試路100號"]
+
+
 def test_streamed_live_reference_version_uses_content_hash_not_build_time(monkeypatch):
     import hashlib
     raw = b"town,id,x,y\nnew,00123,121.5,25\n"

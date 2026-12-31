@@ -104,7 +104,7 @@ def add_paths(sections: list[dict], fetch_index, log=print) -> None:
 
 def build(rows: list[dict], sections: list[dict], now: dt.datetime | None = None,
           extra_sources: tuple = (), road_data: dict | None = None, log=print,
-          supplemental: bool = False, offline_sources: bool = False, resolve_mobile=None,
+          supplemental: bool = False, offline_sources: bool = False, recheck_addresses: bool = False, resolve_mobile=None,
           camera_roads: dict | None = None, checked_directions: list[dict] = ()) -> tuple[dict, NormalizeReport]:
     now = now or dt.datetime.now(dt.timezone.utc)
     report = NormalizeReport()
@@ -130,7 +130,7 @@ def build(rows: list[dict], sections: list[dict], now: dt.datetime | None = None
         # 三組來源互不相關，同時下載；取用與合併的順序不變
         osm_load = sources.Background(lambda log: osm_cameras.load_elements(offline=offline_sources, log=log))
         mobile_load = sources.Background(
-            lambda log: additional_sources.load_mobile_rows(offline=offline_sources, log=log))
+            lambda log: additional_sources.load_mobile_rows(offline=offline_sources, recheck=recheck_addresses, log=log))
         additions, attribution = additional_sources.load_official(supplemental_report, offline=offline_sources, log=log)
         cameras = merge_sources(cameras, additions, supplemental_report)
         elements = osm_load.result(log)
@@ -204,6 +204,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--require-mileposts", action="store_true",
                     help="7040 里程牌拿不到就馬上停止：這份資料反正不能發布，不必再等其他來源")
     ap.add_argument("--save-mileposts", metavar="FILE", help="把下載到的 7040 原始檔另存成 gzip")
+    ap.add_argument("--recheck-addresses", action="store_true",
+                    help="公告的門牌／桿號就算快照都查過，仍重抓官方原檔（300 多 MB）和快照比對；每週更新用")
     ap.add_argument("--min-count", type=int, default=0,
                     help="照相點少於這個數量就視為失敗（避免把空資料打包進 App）")
     args = ap.parse_args(argv)
@@ -293,7 +295,8 @@ def main(argv: list[str] | None = None) -> int:
 
     db, report = build(rows, sections, extra_sources=extra, road_data=road_data,
                        supplemental=not args.input or args.additional_snapshots,
-                       offline_sources=args.additional_snapshots, resolve_mobile=resolve_mobile,
+                       offline_sources=args.additional_snapshots, recheck_addresses=args.recheck_addresses,
+                       resolve_mobile=resolve_mobile,
                        camera_roads=camera_roads, checked_directions=checked_directions)
     db["buildStatus"] = {
         "mode": "local" if args.input else "online",

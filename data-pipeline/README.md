@@ -6,8 +6,15 @@
 python3 build_cameras.py                 # 7320＋官方校正＋地方多來源＋OSM＋可定位公告熱點
 python3 build_cameras.py --input raw.csv # 使用本機檔案（CSV 或 JSON，可重複指定）
 python3 build_cameras.py --min-count 500 # 少於 500 筆就視為失敗
+python3 build_cameras.py --require-mileposts # 拿不到公路局里程牌（7040）就馬上停止；要發布的建置用
+python3 build_cameras.py --save-mileposts out.csv.gz # 另存這次拿到的里程牌原始檔
 python3 -m pytest -q                     # 預設快測試（不含 slow）
 ```
+
+互不相關的來源在背景同時下載（2026-12-31），同一個網站最多兩個連線；取用、合併和 log 的順序固定，不因誰先下載完而改變。
+測試一律不能連外（`tests/conftest.py`），新來源要準備替身。
+公告的門牌／桿號如果都在 `snapshots/geocoding` 查過，就不重抓四份官方原檔（300 多 MB）；有新地址才下載。
+`--recheck-addresses` 仍重抓並和快照比對，每週更新資料時用；答案不同會警告「快照需要更新」。
 
 快／僅 slow／全部測試指令統一見根目錄 `CLAUDE.md` 的「建置與測試」；
 改 CI 腳本或 workflow 另跑 slow，CI 的 Python job 始終全部執行。

@@ -139,6 +139,7 @@ def main(argv=None) -> int:
     parser.add_argument("--commit", required=True)
     parser.add_argument("--manifest-sha")
     parser.add_argument("--release", action="store_true")
+    parser.add_argument("--recheck-addresses", action="store_true")
     parser.add_argument("--install", type=Path)
     parser.add_argument("--app-data", type=Path)
     parser.add_argument("--ipa", type=Path)
@@ -153,7 +154,8 @@ def main(argv=None) -> int:
             args.directory.mkdir(parents=True, exist_ok=True)
             for name in ("cameras.json", "sources.json", "manifest.json", MILEPOSTS):
                 (args.directory / name).unlink(missing_ok=True)
-            status = run_builder(args.directory, *(["--require-mileposts"] if args.release else []))
+            status = run_builder(args.directory, *(["--require-mileposts"] if args.release else []),
+                                 *(["--recheck-addresses"] if args.recheck_addresses else []))
             if status:
                 print(f"::error::本輪資料建置失敗（exit {status}）；不使用舊資料", file=sys.stderr)
                 return 1

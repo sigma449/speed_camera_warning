@@ -956,8 +956,8 @@ def load_official(report: SourceReport, *, offline=False, log=print) -> tuple[li
     return cameras, attribution
 
 
-def load_mobile_rows(*, offline=False, log=print) -> tuple[list[tuple], object]:
-    """下載熱點／聲音公告和它們要用的定位資料；和其他來源無關，可以先在背景做。"""
+def load_mobile_rows(*, offline=False, recheck=False, log=print) -> tuple[list[tuple], object]:
+    """下載熱點／聲音公告和它們要用的定位資料；和其他來源無關，可以先在背景做。recheck 見 load_geocoder。"""
     loads = []
     for source, url, parser, title, kind in (
         ("ntpc-mobile", NTPC_MOBILE_URL, parse_ntpc_mobile, "新北市警察局移動式科學儀器執法地點1141126（網站開放宣告，https://www.traffic.police.ntpc.gov.tw/cp-996-14693-27.html）", "mobile"),
@@ -985,7 +985,7 @@ def load_mobile_rows(*, offline=False, log=print) -> tuple[list[tuple], object]:
             elif source != "169075":
                 requests.append(dict(city={"tp-noise": "臺北市", "douliu-mobile": "雲林縣"}.get(source, "新北市"),
                                      district=r["district"], address=r["address"]))
-    return batches, geocoding_sources.load_geocoder(requests, offline=offline, log=log)
+    return batches, geocoding_sources.load_geocoder(requests, offline=offline, recheck=recheck, log=log)
 
 
 def load_mobile(report: SourceReport, *, offline=False, resolve=None, junctions=(), log=print, loaded=None):
