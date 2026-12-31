@@ -27,6 +27,10 @@ on:
       runs:
         type: string
         default: "3"
+      parts:
+        description: task 為 parts 時，同一台 Mac 依序做的項目（label，空白分隔）
+        type: string
+        default: ""
       acceptance:
         type: boolean
         default: false
@@ -47,6 +51,7 @@ jobs:
       PROBE_MODE: ${{ inputs.mode }}
       PROBE_CASES: ${{ inputs.cases }}
       STRESS_RUNS: ${{ inputs.runs }}
+      CI_PARTS: ${{ inputs.parts }}
       ACCEPTANCE: ${{ inputs.acceptance }}
     steps:
       - uses: actions/checkout@v5
@@ -64,7 +69,7 @@ jobs:
         if: inputs.task != 'stress' && !startsWith(inputs.task, 'speech') && (inputs.task != 'probe' || inputs.mode == 'replay')
         run: |
           args=()
-          if [[ "${CI_TASK}" == ipa ]]; then args+=(--release); fi
+          if [[ "${CI_TASK}" == ipa || "${ACCEPTANCE}" == true ]]; then args+=(--release); fi
           python3 scripts/ci/data-bundle.py verify --commit "${COMMIT}" --manifest-sha "${MANIFEST_SHA}" \
             --install SpeedCam/Resources/cameras.json "${args[@]}"
       - name: 選擇 Xcode
@@ -89,10 +94,10 @@ jobs:
         if: always() && inputs.print-screenshots
         run: bash scripts/ci/print-screenshots.sh screenshots
       - name: 原始截圖與搜尋輸出
-        if: always() && (inputs.task == 'ios26' || inputs.task == 'ios15' || inputs.task == 'stress')
+        if: always() && (inputs.task == 'ios26' || inputs.task == 'ios15' || inputs.task == 'stress' || contains(inputs.parts, 'ios15'))
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.task == 'ios15' && 'ios15-screenshots' || inputs.task == 'stress' && 'search-stress' || 'screenshots' }}
+          name: ${{ (inputs.task == 'ios15' || contains(inputs.parts, 'ios15')) && 'ios15-screenshots' || inputs.task == 'stress' && 'search-stress' || 'screenshots' }}
           path: screenshots/
           if-no-files-found: warn
           retention-days: 14
@@ -102,10 +107,20 @@ jobs:
         with:
           name: ${{ inputs.label }}-evidence
           path: |
-            build/evidence/${{ inputs.label }}/
+            build/evidence/
             build/route-probe/
           if-no-files-found: warn
           retention-days: 14
+      - name: 等全部通過才發布的 IPA
+        if: always() && contains(inputs.parts, 'ipa')
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipa-candidate
+          path: |
+            build/ipa/SpeedCam.ipa
+            build/ipa/SpeedCam.manifest.json
+          if-no-files-found: warn
+          retention-days: 3
       - name: ODbL 完整機讀資料、來源與處理程式
         if: inputs.task == 'ipa' && success()
         uses: actions/upload-artifact@v4

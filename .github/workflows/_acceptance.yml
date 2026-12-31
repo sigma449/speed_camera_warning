@@ -23,67 +23,63 @@ jobs:
     uses: ./.github/workflows/_tests.yml
     with:
       manifest-sha: ${{ needs.data.outputs.manifest-sha }}
+  # GitHub 的 Mac 不夠用時，等 15 分鐘還沒分到就丟掉工作（結果是 abandoned，2026-12 有四成），所以只要兩台，
+  # 而且在同一輪再要，最多四次。真的失敗不重試，要不要重跑由人決定。
   ios26:
     needs: [data, tests]
     uses: ./.github/workflows/_macos.yml
-    with:
+    with: &ios26
       task: ios26
       label: ios26
       manifest-sha: ${{ needs.data.outputs.manifest-sha }}
       screenshots: ${{ inputs.screenshots }}
       print-screenshots: ${{ inputs.print-screenshots }}
       acceptance: true
-  ios15:
+  ios26-2:
+    needs: [data, tests, ios26]
+    if: always() && needs.ios26.result == 'abandoned'
+    uses: ./.github/workflows/_macos.yml
+    with: *ios26
+  ios26-3:
+    needs: [data, tests, ios26-2]
+    if: always() && needs.ios26-2.result == 'abandoned'
+    uses: ./.github/workflows/_macos.yml
+    with: *ios26
+  ios26-4:
+    needs: [data, tests, ios26-3]
+    if: always() && needs.ios26-3.result == 'abandoned'
+    uses: ./.github/workflows/_macos.yml
+    with: *ios26
+  replay-ios15:
     needs: [data, tests]
     uses: ./.github/workflows/_macos.yml
-    with:
-      task: ios15
-      label: ios15
+    with: &replay_ios15
+      task: parts
+      label: replay-ios15
+      parts: replay-1108 replay-1107 replay-tunnels ipa ios15
       manifest-sha: ${{ needs.data.outputs.manifest-sha }}
       screenshots: ${{ inputs.screenshots }}
       print-screenshots: ${{ inputs.print-screenshots }}
       acceptance: true
-  replay-1108:
-    needs: [data, tests]
+  replay-ios15-2:
+    needs: [data, tests, replay-ios15]
+    if: always() && needs.replay-ios15.result == 'abandoned'
     uses: ./.github/workflows/_macos.yml
-    with:
-      task: probe
-      label: replay-1108
-      mode: replay
-      cases: scripts/ci/route-replay-1108.json
-      manifest-sha: ${{ needs.data.outputs.manifest-sha }}
-      acceptance: true
-  replay-1107:
-    needs: [data, tests]
+    with: *replay_ios15
+  replay-ios15-3:
+    needs: [data, tests, replay-ios15-2]
+    if: always() && needs.replay-ios15-2.result == 'abandoned'
     uses: ./.github/workflows/_macos.yml
-    with:
-      task: probe
-      label: replay-1107
-      mode: replay
-      cases: scripts/ci/route-replay-1107.json
-      manifest-sha: ${{ needs.data.outputs.manifest-sha }}
-      acceptance: true
-  replay-tunnels:
-    needs: [data, tests]
+    with: *replay_ios15
+  replay-ios15-4:
+    needs: [data, tests, replay-ios15-3]
+    if: always() && needs.replay-ios15-3.result == 'abandoned'
     uses: ./.github/workflows/_macos.yml
-    with:
-      task: probe
-      label: replay-tunnels
-      mode: replay
-      cases: scripts/ci/route-replay-tunnels.json
-      manifest-sha: ${{ needs.data.outputs.manifest-sha }}
-      acceptance: true
-  ipa:
-    needs: [data, tests, ios26, ios15, replay-1108, replay-1107, replay-tunnels]
-    uses: ./.github/workflows/_macos.yml
-    with:
-      task: ipa
-      label: ipa
-      manifest-sha: ${{ needs.data.outputs.manifest-sha }}
-      acceptance: true
+    with: *replay_ios15
   summary:
     if: always()
-    needs: [data, tests, ios26, ios15, replay-1108, replay-1107, replay-tunnels, ipa]
+    needs: [data, tests, ios26, ios26-2, ios26-3, ios26-4,
+            replay-ios15, replay-ios15-2, replay-ios15-3, replay-ios15-4]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -104,6 +100,12 @@ jobs:
         with:
           pattern: "*-evidence"
           path: build/summary/evidence
+      - name: 取得等著發布的 IPA
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ipa-candidate
+          path: build/summary/ipa
       - name: 嚴格彙總到 GITHUB_STEP_SUMMARY
         env:
           COMMIT: ${{ github.sha }}
@@ -114,5 +116,32 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: acceptance-summary
-          path: build/summary/
+          path: |
+            build/summary/
+            !build/summary/ipa/SpeedCam.ipa
+          retention-days: 30
+      # 以下只有上面的彙總通過才會執行
+      - name: 整理要發布的檔案
+        run: |
+          mkdir -p build/ipa
+          cp -R build/summary/ci-data build/ci-data
+          cp build/summary/ipa/SpeedCam.ipa build/summary/ipa/SpeedCam.manifest.json build/ipa/
+      - name: ODbL 完整機讀資料、來源與處理程式
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpeedCam-data
+          path: |
+            build/ci-data/
+            data-pipeline/
+            !data-pipeline/**/__pycache__/**
+            docs/data_sources_survey.md
+          retention-days: 30
+      - name: 已通過完整驗收的 IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpeedCam-ipa
+          path: |
+            build/ipa/SpeedCam.ipa
+            build/ipa/SpeedCam.manifest.json
+            build/ci-data/manifest.json
           retention-days: 30

@@ -2,13 +2,38 @@
 # 共用工作本體；下載、驗指紋、always 診斷及 artifact 由 caller 負責。
 set -euo pipefail
 
-case "${CI_TASK:?}" in ios26|ios15|ipa|probe|stress|perf-ios26|perf-ios15|perf-ios26-map|perf-ios15-map|speech-ios26|speech-ios15) ;; *) echo "::error::未知 macOS 工作"; exit 64 ;; esac
+case "${CI_TASK:?}" in parts|ios26|ios15|ipa|probe|stress|perf-ios26|perf-ios15|perf-ios26-map|perf-ios15-map|speech-ios26|speech-ios15) ;; *) echo "::error::未知 macOS 工作"; exit 64 ;; esac
 if [[ ! "${CI_LABEL:?}" =~ ^[a-z0-9-]+$ ]]; then
   echo "::error::工作名稱只能包含小寫英數字與連字號"
   exit 64
 fi
 EVIDENCE="build/evidence/${CI_LABEL}"
 mkdir -p "${EVIDENCE}"
+
+# 同一台 Mac 依序做完 CI_PARTS 的每一項，少要幾次機器。每項留自己的證據與結果；
+# 一項失敗仍做完其他項，最後整個工作才算失敗。
+if [[ "${CI_TASK}" == parts ]]; then
+  FAILED=""
+  for PART in ${CI_PARTS:?}; do
+    TASK="${PART}"
+    if [[ "${PART}" == replay-* ]]; then TASK=probe; fi
+    mkdir -p "build/evidence/${PART}"
+    echo "---- ${PART} 開始 $(date -u +%H:%M:%SZ) ----"
+    STATUS=success
+    CI_TASK="${TASK}" CI_LABEL="${PART}" PROBE_MODE=replay PROBE_CASES="scripts/ci/route-${PART}.json" \
+      bash scripts/ci/macos-job.sh 2>&1 | tee "build/evidence/${PART}/run.log" || STATUS=failure
+    if [[ "${STATUS}" == failure ]]; then
+      FAILED+=" ${PART}"
+      echo "::error::${PART} 沒有通過"
+    fi
+    # 下一組回放會用同樣的檔名，先收進這一項的證據
+    if [[ -d build/route-probe ]]; then mv build/route-probe "build/evidence/${PART}/"; fi
+    python3 scripts/ci/collect-diagnostics.py --label "${PART}" || echo "::warning::${PART} 的診斷沒有收完整"
+    python3 scripts/ci/ci-results.py record --job "${PART}" --status "${STATUS}"
+  done
+  [[ -z "${FAILED}" ]] || exit 1
+  exit 0
+fi
 if [[ "${ACCEPTANCE:-false}" == true && "${CAPTURE_SCENARIOS:-smoke}" == none &&
       ( "${CI_TASK}" == ios26 || "${CI_TASK}" == ios15 ) ]]; then
   echo "::error::完整驗收不能略過 iOS 截圖"

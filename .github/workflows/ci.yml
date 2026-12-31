@@ -58,18 +58,34 @@ jobs:
     uses: ./.github/workflows/_tests.yml
     with:
       manifest-sha: ${{ needs.data.outputs.manifest-sha }}
+  # 沒分到 Mac 就在同一輪再要，說明見 _acceptance.yml
   ios-build:
     needs: [changes, data, tests]
     uses: ./.github/workflows/_macos.yml
-    with:
+    with: &ios_build
       task: ios26
       label: ios26
       manifest-sha: ${{ needs.data.outputs.manifest-sha }}
       screenshots: ${{ inputs.screenshots && inputs.screenshots != 'auto' && inputs.screenshots || needs.changes.outputs.screenshots }}
       print-screenshots: ${{ inputs.print-screenshots || false }}
+  ios-build-2:
+    needs: [changes, data, tests, ios-build]
+    if: always() && needs.ios-build.result == 'abandoned'
+    uses: ./.github/workflows/_macos.yml
+    with: *ios_build
+  ios-build-3:
+    needs: [changes, data, tests, ios-build-2]
+    if: always() && needs.ios-build-2.result == 'abandoned'
+    uses: ./.github/workflows/_macos.yml
+    with: *ios_build
+  ios-build-4:
+    needs: [changes, data, tests, ios-build-3]
+    if: always() && needs.ios-build-3.result == 'abandoned'
+    uses: ./.github/workflows/_macos.yml
+    with: *ios_build
   summary:
     if: always()
-    needs: [changes, data, tests, ios-build]
+    needs: [changes, data, tests, ios-build, ios-build-2, ios-build-3, ios-build-4]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

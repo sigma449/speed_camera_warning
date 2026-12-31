@@ -10,9 +10,18 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
-FULL_JOBS = ("data", "tests", "ios26", "ios15", "replay-1108", "replay-1107", "replay-tunnels", "ipa")
+FULL_JOBS = ("data", "tests", "ios26", "replay-ios15")
+# 後五項在同一台 Mac（replay-ios15）依序做，各自要有自己的成功證據
 FULL_RECORDS = ("core-tests", "pipeline-tests", "ios26", "ios15",
                 "replay-1108", "replay-1107", "replay-tunnels", "ipa")
+
+
+def outcome(needs, job):
+    """沒分到 Mac 的那次是 abandoned，接著的 job-2、job-3……才會再要；真的做了的剛好一次才算數。"""
+    attempts = [value.get("result", "missing") for name, value in needs.items()
+                if name == job or re.fullmatch(re.escape(job) + r"-\d", name)]
+    ran = [result for result in attempts if result not in ("abandoned", "skipped")]
+    return "＋".join(ran) or (attempts[0] if attempts else "missing")
 
 
 def emit_summary(text):
@@ -50,8 +59,7 @@ def summary(args):
     expected_hash = os.environ.get("MANIFEST_SHA", "")
     docs_only = args.scope == "ci" and needs.get("changes", {}).get("outputs", {}).get("full") == "false"
     required = ("changes",) if docs_only else FULL_JOBS if args.scope == "acceptance" else ("changes", "data", "tests", "ios-build")
-    errors = [f"{job}={needs.get(job, {}).get('result', 'missing')}"
-              for job in required if needs.get(job, {}).get("result") != "success"]
+    errors = [f"{job}={outcome(needs, job)}" for job in required if outcome(needs, job) != "success"]
     lines = [f"## {'完整驗收' if args.scope == 'acceptance' else 'CI'}", f"commit：`{commit}`",
              "", "| Job | 結果 |", "|---|---|"]
     lines += [f"| {job} | {value.get('result', 'missing')} |" for job, value in needs.items()]
@@ -112,6 +120,14 @@ def summary(args):
                 and ipa.get("dataSHA256") == manifest["hashes"]["cameras.json"]
                 and re.fullmatch(r"[a-f0-9]{64}", ipa.get("ipaSHA256", ""))):
             errors.append("缺少唯一同 commit／同資料的 IPA 指紋證據")
+        # 發布前在這裡再開一次 IPA：內嵌資料要和這輪相同，檔案要就是 Mac 上核對過的那一份
+        candidate = args.directory / "ipa" / "SpeedCam.ipa"
+        result = subprocess.run([sys.executable, str(ROOT / "scripts/ci/data-bundle.py"), "verify",
+                                 "--directory", str(bundle), "--commit", commit, "--manifest-sha", expected_hash,
+                                 "--ipa", str(candidate)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        (args.directory / "ipa-verification.log").write_bytes(result.stdout)
+        if result.returncode or json.loads(candidate.with_suffix(".manifest.json").read_text(encoding="utf-8")) != ipa:
+            errors.append("要發布的 IPA 缺少、內嵌資料不同，或不是核對過的那一份")
     passed = not errors
     if docs_only:
         lines += ["", "本次只有文件變更，未啟動資料下載、Swift／Python 或 macOS 工作。"]

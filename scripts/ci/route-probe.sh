@@ -43,7 +43,14 @@ swiftc -swift-version 5 -I "${BUILD}" -L "${BUILD}" -lSpeedCamCore \
   -o "${APP}/Contents/MacOS/RouteProbe"
 codesign --force --sign - "${APP}"
 
-# 路名和步驟文字跟著系統語言。CI 的機器用完就丟，改全域設定沒有關係。
+# 路名和步驟文字跟著系統語言。同一台 Mac 後面還要跑別的項目（新建的模擬器會沿用），結束時改回原本的。
+OLD_LANGUAGES=$(defaults read -g AppleLanguages 2>/dev/null || true)
+OLD_LOCALE=$(defaults read -g AppleLocale 2>/dev/null || true)
+restore_language() {
+  if [[ -n "${OLD_LANGUAGES}" ]]; then defaults write -g AppleLanguages "${OLD_LANGUAGES}"; else defaults delete -g AppleLanguages; fi
+  if [[ -n "${OLD_LOCALE}" ]]; then defaults write -g AppleLocale "${OLD_LOCALE}"; else defaults delete -g AppleLocale; fi
+}
+trap restore_language EXIT
 defaults write -g AppleLanguages -array zh-Hant-TW en
 defaults write -g AppleLocale -string zh_TW
 killall geod 2>/dev/null || true

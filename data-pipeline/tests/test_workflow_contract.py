@@ -130,16 +130,47 @@ def test_ci_python_job_overrides_local_fast_selection():
     assert "data-pipeline" in arguments
 
 
-def test_acceptance_ipa_requires_every_independent_gate():
+@pytest.mark.parametrize("name,mac", [("_acceptance.yml", "ios26"), ("_acceptance.yml", "replay-ios15"), ("ci.yml", "ios-build")])
+def test_a_mac_that_never_came_is_asked_for_again_in_the_same_run(name, mac):
+    jobs = workflow(name)["jobs"]
+    first, before = jobs[mac], mac
+    assert "if" not in first and {"data", "tests"} <= set(first["needs"])
+    for number in range(2, 5):
+        again = jobs[f"{mac}-{number}"]
+        assert again["if"] == f"always() && needs.{before}.result == 'abandoned'", "真的失敗不能自動重試到綠"
+        assert again["needs"] == [*first["needs"], before]
+        assert (again["uses"], again["with"]) == (first["uses"], first["with"])
+        before = f"{mac}-{number}"
+        assert before in jobs["summary"]["needs"]
+    assert mac in jobs["summary"]["needs"]
+
+
+def test_acceptance_publishes_the_ipa_only_after_every_independent_gate():
     jobs = workflow("_acceptance.yml")["jobs"]
-    required = {"data", "tests", "ios26", "ios15", "replay-1108", "replay-1107", "replay-tunnels"}
-    assert required <= set(jobs["ipa"]["needs"])
-    assert "always()" not in jobs["ipa"].get("if", "")
-    for name in ("ios26", "ios15", "replay-1108", "replay-1107", "replay-tunnels"):
-        assert {"data", "tests"} <= set(jobs[name]["needs"])
+    module = script("ci-results.py")
+    parts = [part for name in ("ios26", "replay-ios15")
+             for part in jobs[name]["with"].get("parts", jobs[name]["with"]["label"]).split()]
+    assert sorted(["core-tests", "pipeline-tests", *parts]) == sorted(module.FULL_RECORDS)
+    assert all(jobs[name]["with"]["acceptance"] is True for name in ("ios26", "replay-ios15"))
+    for part in parts:
+        assert not part.startswith("replay-") or (ROOT / "scripts" / "ci" / f"route-{part}.json").exists()
     assert "always()" in jobs["summary"]["if"]
-    assert required | {"ipa"} <= set(jobs["summary"]["needs"])
-    assert len({jobs[name]["with"]["cases"] for name in ("replay-1108", "replay-1107", "replay-tunnels")}) == 3
+    assert set(module.FULL_JOBS) <= set(jobs["summary"]["needs"])
+
+    def uploads(steps, name):
+        return [index for index, step in enumerate(steps) if step.get("with", {}).get("name") == name
+                and step.get("uses", "").startswith("actions/upload-artifact@")]
+
+    steps = jobs["summary"]["steps"]
+    gate = next(index for index, step in enumerate(steps) if "ci-results.py summary" in step.get("run", ""))
+    [data], [ipa] = uploads(steps, "SpeedCam-data"), uploads(steps, "SpeedCam-ipa")
+    assert gate < data < ipa
+    assert not any(steps[index].get("if") or steps[index].get("continue-on-error") for index in (gate, *range(gate + 2, len(steps))))
+    mac = workflow("_macos.yml")["jobs"]["run"]["steps"]
+    assert len(uploads(mac, "ipa-candidate")) == 1
+    for name in ("SpeedCam-data", "SpeedCam-ipa"):
+        [index] = uploads(mac, name)
+        assert mac[index]["if"] == "inputs.task == 'ipa' && success()", "完整驗收在 Mac 上只能先留候選檔"
 
 
 def test_manual_workflows_have_non_colliding_concurrency():

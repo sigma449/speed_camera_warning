@@ -3,6 +3,7 @@ import json
 import shlex
 import shutil
 import subprocess
+import zipfile
 
 import pytest
 
@@ -24,6 +25,7 @@ def acceptance_evidence(production_input, monkeypatch, tmp_path):
     sha = bundle.sha256(directory / "ci-data" / "manifest.json")
     module = script("ci-results.py")
     needs = {job: {"result": "success"} for job in module.FULL_JOBS}
+    needs |= {f"{job}-{number}": {"result": "skipped"} for job in ("ios26", "replay-ios15") for number in (2, 3, 4)}
     for job in module.FULL_RECORDS:
         destination = directory / "evidence" / job
         destination.mkdir(parents=True)
@@ -35,9 +37,13 @@ def acceptance_evidence(production_input, monkeypatch, tmp_path):
         (directory / "evidence" / f"replay-{suite}" / "checker-result.json").write_text(json.dumps({
             "suite": suite, "conclusion": "success", "producerExit": 0, "errors": [],
         }), encoding="utf-8")
+    ipa = directory / "ipa" / "SpeedCam.ipa"
+    ipa.parent.mkdir()
+    with zipfile.ZipFile(ipa, "w") as archive:
+        archive.write(directory / "ci-data" / "cameras.json", "Payload/SpeedCam.app/cameras.json")
     (directory / "evidence" / "ipa" / "ipa-manifest.json").write_text(json.dumps({
         "commit": commit, "manifestSHA256": sha, "dataSHA256": manifest["hashes"]["cameras.json"],
-        "ipaSHA256": "f" * 64,
+        "ipaSHA256": bundle.sha256(ipa),
     }), encoding="utf-8")
     monkeypatch.setenv("COMMIT", commit)
     monkeypatch.setenv("MANIFEST_SHA", sha)
@@ -46,12 +52,27 @@ def acceptance_evidence(production_input, monkeypatch, tmp_path):
     return module, directory, needs
 
 
-@pytest.mark.parametrize("fault", ["none", "skipped", "checker", "missing-checker", "duplicate-checker",
-                                   "commit", "bundle", "ipa-metadata", "standalone"])
+@pytest.mark.parametrize("fault", ["none", "second-mac", "no-mac", "failed-then-green", "skipped", "missing-part",
+                                   "checker", "missing-checker", "duplicate-checker", "commit", "bundle",
+                                   "ipa-metadata", "other-ipa", "missing-ipa", "standalone"])
 def test_summary_never_promotes_missing_or_failed_gates(acceptance_evidence, monkeypatch, fault):
     module, directory, needs = acceptance_evidence
+    if fault == "second-mac":  # 第一次沒分到 Mac，第二次分到並通過
+        needs["ios26"]["result"], needs["ios26-2"]["result"] = "abandoned", "success"
+    if fault == "no-mac":
+        for name in ("replay-ios15", "replay-ios15-2", "replay-ios15-3", "replay-ios15-4"):
+            needs[name]["result"] = "abandoned"
+    if fault == "failed-then-green":
+        needs["ios26"]["result"], needs["ios26-2"]["result"] = "failure", "success"
     if fault == "skipped":
-        needs["ios15"]["result"] = "skipped"
+        needs["replay-ios15"]["result"] = "skipped"
+    if fault == "missing-part":
+        (directory / "evidence" / "ios15" / "job-result.json").unlink()
+    if fault == "other-ipa":  # 內嵌資料相同，但不是 Mac 上核對過的那一份
+        with zipfile.ZipFile(directory / "ipa" / "SpeedCam.ipa", "a") as archive:
+            archive.writestr("Payload/SpeedCam.app/other", "changed")
+    if fault == "missing-ipa":
+        (directory / "ipa" / "SpeedCam.ipa").unlink()
     if fault in ("checker", "missing-checker", "duplicate-checker"):
         path = directory / "evidence" / "replay-1108" / "checker-result.json"
         report = json.loads(path.read_text(encoding="utf-8"))
@@ -84,10 +105,11 @@ def test_summary_never_promotes_missing_or_failed_gates(acceptance_evidence, mon
         row["dataSHA256"] = "0" * 64
         path.write_text(json.dumps(row), encoding="utf-8")
     monkeypatch.setenv("NEEDS_JSON", json.dumps(needs))
-    assert module.main(["summary", "--scope", "acceptance", "--directory", str(directory)]) == (0 if fault == "none" else 1)
+    passed = fault in ("none", "second-mac")
+    assert module.main(["summary", "--scope", "acceptance", "--directory", str(directory)]) == (0 if passed else 1)
     report = json.loads((directory / "acceptance-result.json").read_text(encoding="utf-8"))
-    assert report["conclusion"] == ("success" if fault == "none" else "failure")
-    assert report["ipaArtifact"] == ("SpeedCam-ipa" if fault == "none" else None)
+    assert report["conclusion"] == ("success" if passed else "failure")
+    assert report["ipaArtifact"] == ("SpeedCam-ipa" if passed else None)
 
 
 def test_docs_only_summary_does_not_claim_build_or_replay(monkeypatch, tmp_path, capsys):
@@ -155,6 +177,32 @@ def test_failed_xcode_producer_is_nonzero_and_keeps_complete_log(tmp_path):
     assert result.returncode == 42, result.stdout + result.stderr
     log = (tmp_path / "build" / "evidence" / "build-contract" / "build.log").read_text(encoding="utf-8")
     assert log.startswith("FULL-FIRST\n") and log.endswith("FULL-LAST\n") and "error: expected" in log
+
+
+def test_one_mac_does_every_part_and_still_fails_when_one_part_failed(tmp_path):
+    tools, environment = shell_workspace(tmp_path)
+    (tmp_path / "scripts" / "ci" / "route-probe.sh").write_text(
+        "set -euo pipefail\nmkdir -p build/route-probe\necho \"回放 $1 $2\"\n"
+        "printf '%s' \"${CI_LABEL}\" > build/route-probe/checker-result.json\n"
+        "[[ \"${CI_LABEL}\" != replay-1107 ]]\n", encoding="utf-8", newline="\n")
+    for name in ("brew", "xcodegen"):
+        tool(tools, name, "exit 0")
+    tool(tools, "xcodebuild", "echo 建置失敗; exit 42")
+    environment.update(CI_TASK="parts", CI_LABEL="second-mac", CI_PARTS="replay-1107 replay-tunnels ipa",
+                       COMMIT="a" * 40, MANIFEST_SHA="b" * 64, ACCEPTANCE="true", CAPTURE_SCENARIOS="full")
+    result = bash("scripts/ci/macos-job.sh", cwd=tmp_path, env=environment)
+    assert result.returncode == 1, result.stdout + result.stderr
+    evidence = tmp_path / "build" / "evidence"
+    reports = {part: json.loads((evidence / part / "job-result.json").read_text(encoding="utf-8"))
+               for part in ("replay-1107", "replay-tunnels", "ipa")}
+    assert {part: report["status"] for part, report in reports.items()} == {
+        "replay-1107": "failure", "replay-tunnels": "success", "ipa": "failure"}
+    assert all(report["job"] == part and report["acceptance"] is True for part, report in reports.items())
+    for part in ("replay-1107", "replay-tunnels"):
+        assert (evidence / part / "route-probe" / "checker-result.json").read_text(encoding="utf-8") == part
+        assert (evidence / part / "run.log").read_text(encoding="utf-8") == f"回放 replay scripts/ci/route-{part}.json\n"
+    assert "建置失敗" in (evidence / "ipa" / "run.log").read_text(encoding="utf-8")
+    assert not (tmp_path / "build" / "route-probe").exists()
 
 
 def test_diagnostic_timeout_keeps_partial_output(monkeypatch, tmp_path):
