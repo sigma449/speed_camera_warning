@@ -180,30 +180,16 @@ def test_failed_xcode_producer_is_nonzero_and_keeps_complete_log(tmp_path):
     assert log.startswith("FULL-FIRST\n") and log.endswith("FULL-LAST\n") and "error: expected" in log
 
 
-@pytest.mark.parametrize("task,screenshots,booted", [("ios26", "full", True), ("ios26", "none", False), ("ios15", "full", False)])
-def test_simulator_boots_while_the_app_is_still_building(tmp_path, task, screenshots, booted):
-    """iOS 26 模擬器開機和建置同時進行，不是建置完才開；不拍照或用不到就不開。"""
+def test_the_app_is_built_before_any_simulator_is_touched(tmp_path):
+    """和建置重疊不會比較快（2026-12-31 實測）；模擬器有問題也要先看得到建置結果。"""
     tools, environment = shell_workspace(tmp_path)
-    # 工具要先裝好：和開機同時進行時，平常 7 秒的 brew 變成 200 秒
     for name in ("brew", "xcodegen"):
-        tool(tools, name, "command -p sleep 0.5; [[ ! -f simulator-calls ]] || exit 44")
-    tool(tools, "xcrun", '''if [[ "$2" == list ]]; then
-  echo '{"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-26-0": [{"name": "iPhone 17", "udid": "test-device"}]}}'
-else
-  echo "$*" >> simulator-calls
-fi''')
-    # 建置要等到模擬器已經開始開機才結束；改回先建置再開機，這裡就等不到
-    tool(tools, "xcodebuild", '''for attempt in {1..100}; do
-  if [[ -f simulator-calls || "${EXPECT_BOOT}" == no ]]; then exit 42; fi
-  command -p sleep 0.1
-done
-exit 43''')
-    environment.update(CI_TASK=task, CI_LABEL="boot-contract", CAPTURE_SCENARIOS=screenshots,
-                       EXPECT_BOOT="yes" if booted else "no")
+        tool(tools, name, "exit 0")
+    tool(tools, "xcrun", "echo CoreSimulator 還沒好 >&2; touch simulator-calls; exit 3")
+    tool(tools, "xcodebuild", "command -p sleep 0.5; [[ ! -f simulator-calls ]] || exit 43; echo 有開始建置; exit 42")
+    environment.update(CI_TASK="ios26", CI_LABEL="build-first", CAPTURE_SCENARIOS="full")
     result = bash("scripts/ci/macos-job.sh", cwd=tmp_path, env=environment)
-    assert result.returncode == 42, result.stdout + result.stderr
-    calls = tmp_path / "simulator-calls"
-    assert (calls.read_text(encoding="utf-8") if calls.exists() else "") == ("simctl boot test-device\n" if booted else "")
+    assert result.returncode == 42 and "有開始建置" in result.stdout, result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("problem", [None, "curl", "shasum"])
@@ -227,39 +213,20 @@ chmod +x "$4/xcodegen/bin/xcodegen"''')
 
 
 @pytest.mark.parametrize("installed", [True, False])
-def test_ios15_simulator_is_installed_during_the_build_and_awaited_before_use(tmp_path, installed):
+def test_ios15_simulator_is_installed_after_the_build_and_a_failure_stops_the_run(tmp_path, installed):
     tools, environment = shell_workspace(tmp_path)
     for name in ("brew", "xcodegen"):
         tool(tools, name, "exit 0")
     scripts = tmp_path / "scripts" / "ci"
-    (scripts / "install-ios15-runtime.sh").write_text(
-        "echo 開始 >> order\nwhile [[ ! -f built ]]; do command -p sleep 0.1; done\ncommand -p sleep 0.5\n"
-        f"echo 裝好 >> order; echo 安裝紀錄; exit {0 if installed else 9}\n", encoding="utf-8", newline="\n")
-    (scripts / "check-min-os.sh").write_text("exit 0\n", encoding="utf-8", newline="\n")
-    (scripts / "ios15-run.sh").write_text("echo 執行 >> order\n", encoding="utf-8", newline="\n")
-    # 建置要看到安裝已經開始才結束；改回建置完才安裝，這裡就等不到
-    tool(tools, "xcodebuild", '''for attempt in {1..100}; do
-  if [[ -f order ]]; then echo 建置完 >> order; touch built; exit 0; fi
-  command -p sleep 0.1
-done
-exit 43''')
+    for name, body in (("install-ios15-runtime.sh", f"echo 安裝 >> order; echo 安裝紀錄; exit {0 if installed else 9}"),
+                       ("check-min-os.sh", "exit 0"), ("ios15-run.sh", "echo 執行 >> order")):
+        (scripts / name).write_text(body + "\n", encoding="utf-8", newline="\n")
+    tool(tools, "xcodebuild", "command -p sleep 0.5; echo 建置 >> order")
     environment.update(CI_TASK="ios15", CI_LABEL="runtime-contract", CAPTURE_SCENARIOS="full")
     result = bash("scripts/ci/macos-job.sh", cwd=tmp_path, env=environment)
     assert result.returncode == (0 if installed else 9), result.stdout + result.stderr
     assert "安裝紀錄" in result.stdout
-    assert (tmp_path / "order").read_text(encoding="utf-8").split() == ["開始", "建置完", "裝好", *(["執行"] if installed else [])]
-
-
-def test_a_simulator_that_is_not_ready_yet_does_not_stop_the_build(tmp_path):
-    tools, environment = shell_workspace(tmp_path)
-    for name in ("brew", "xcodegen"):
-        tool(tools, name, "exit 0")
-    tool(tools, "xcrun", "echo CoreSimulator 還沒好 >&2; exit 3")
-    tool(tools, "xcodebuild", "echo 有開始建置; exit 42")
-    environment.update(CI_TASK="ios26", CI_LABEL="boot-contract", CAPTURE_SCENARIOS="full")
-    result = bash("scripts/ci/macos-job.sh", cwd=tmp_path, env=environment)
-    assert result.returncode == 42 and "有開始建置" in result.stdout, result.stdout + result.stderr
-    assert "等建置完再開機" in result.stdout
+    assert (tmp_path / "order").read_text(encoding="utf-8").split() == ["建置", "安裝", *(["執行"] if installed else [])]
 
 
 def test_one_mac_does_every_part_and_still_fails_when_one_part_failed(tmp_path):

@@ -10,6 +10,7 @@ on:
         type: boolean
         default: false
       machine:
+        description: replay-ios15 用哪一種 Mac；iOS 26 固定用一般的
         type: string
         default: macos-26
 
@@ -27,7 +28,8 @@ jobs:
     with:
       manifest-sha: ${{ needs.data.outputs.manifest-sha }}
   # GitHub 的 Mac 不夠用時，等 15 分鐘還沒分到就丟掉工作（結果是 abandoned，2026-12 有四成），所以只要兩台，
-  # 而且在同一輪再要，最多四次；第四次改要 Intel 的，慢兩倍以上但不缺。真的失敗不重試，要不要重跑由人決定。
+  # 而且在同一輪再要。真的失敗不重試，要不要重跑由人決定。
+  # Intel 的 Mac 不缺、但慢一倍，只給 replay-ios15 的第四次用；iOS 26 模擬器在 Intel 上會卡死（2026-12-31 實測），所以改成最多要八次。
   ios26:
     needs: [data, tests]
     uses: ./.github/workflows/_macos.yml
@@ -38,7 +40,6 @@ jobs:
       screenshots: ${{ inputs.screenshots }}
       print-screenshots: ${{ inputs.print-screenshots }}
       acceptance: true
-      machine: ${{ inputs.machine }}
   ios26-2:
     needs: [data, tests, ios26]
     if: always() && needs.ios26.result == 'abandoned'
@@ -53,14 +54,27 @@ jobs:
     needs: [data, tests, ios26-3]
     if: always() && needs.ios26-3.result == 'abandoned'
     uses: ./.github/workflows/_macos.yml
-    with:
-      task: ios26
-      label: ios26
-      manifest-sha: ${{ needs.data.outputs.manifest-sha }}
-      screenshots: ${{ inputs.screenshots }}
-      print-screenshots: ${{ inputs.print-screenshots }}
-      acceptance: true
-      machine: macos-26-intel
+    with: *ios26
+  ios26-5:
+    needs: [data, tests, ios26-4]
+    if: always() && needs.ios26-4.result == 'abandoned'
+    uses: ./.github/workflows/_macos.yml
+    with: *ios26
+  ios26-6:
+    needs: [data, tests, ios26-5]
+    if: always() && needs.ios26-5.result == 'abandoned'
+    uses: ./.github/workflows/_macos.yml
+    with: *ios26
+  ios26-7:
+    needs: [data, tests, ios26-6]
+    if: always() && needs.ios26-6.result == 'abandoned'
+    uses: ./.github/workflows/_macos.yml
+    with: *ios26
+  ios26-8:
+    needs: [data, tests, ios26-7]
+    if: always() && needs.ios26-7.result == 'abandoned'
+    uses: ./.github/workflows/_macos.yml
+    with: *ios26
   replay-ios15:
     needs: [data, tests]
     uses: ./.github/workflows/_macos.yml
@@ -98,7 +112,7 @@ jobs:
       machine: macos-26-intel
   summary:
     if: always()
-    needs: [data, tests, ios26, ios26-2, ios26-3, ios26-4,
+    needs: [data, tests, ios26, ios26-2, ios26-3, ios26-4, ios26-5, ios26-6, ios26-7, ios26-8,
             replay-ios15, replay-ios15-2, replay-ios15-3, replay-ios15-4]
     runs-on: ubuntu-latest
     steps:

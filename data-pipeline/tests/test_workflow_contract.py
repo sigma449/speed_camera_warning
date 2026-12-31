@@ -141,21 +141,24 @@ def test_ci_python_job_overrides_local_fast_selection():
     assert "data-pipeline" in arguments
 
 
-@pytest.mark.parametrize("name,mac", [("_acceptance.yml", "ios26"), ("_acceptance.yml", "replay-ios15"), ("ci.yml", "ios-build")])
-def test_a_mac_that_never_came_is_asked_for_again_in_the_same_run(name, mac):
+@pytest.mark.parametrize("name,mac,times,last", [
+    ("_acceptance.yml", "ios26", 8, None), ("ci.yml", "ios-build", 8, None),
+    ("_acceptance.yml", "replay-ios15", 4, "macos-26-intel")])
+def test_a_mac_that_never_came_is_asked_for_again_in_the_same_run(name, mac, times, last):
     jobs = workflow(name)["jobs"]
     first, before = jobs[mac], mac
     assert "if" not in first and {"data", "tests"} <= set(first["needs"])
-    for number in range(2, 5):
+    for number in range(2, times + 1):
         again = jobs[f"{mac}-{number}"]
         assert again["if"] == f"always() && needs.{before}.result == 'abandoned'", "真的失敗不能自動重試到綠"
         assert again["needs"] == [*first["needs"], before]
-        # 最後一次改要不缺機器的 Intel，其他都一樣
-        machine = {"machine": "macos-26-intel"} if number == 4 else {}
+        # 最後一次改要不缺機器的 Intel，其他都一樣；iOS 26 模擬器在 Intel 上會卡死，不能用
+        machine = {"machine": last} if last and number == times else {}
         assert (again["uses"], again["with"]) == (first["uses"], {**first["with"], **machine})
         before = f"{mac}-{number}"
         assert before in jobs["summary"]["needs"]
-    assert mac in jobs["summary"]["needs"]
+    assert mac in jobs["summary"]["needs"] and f"{mac}-{times + 1}" not in jobs
+    assert last or not any("machine" in job.get("with", {}) for key, job in jobs.items() if key.startswith(mac))
 
 
 def test_the_slower_machine_gets_more_time_and_does_not_cancel_the_usual_one():

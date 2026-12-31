@@ -16,7 +16,30 @@ mkdir -p "${OUT}"
 source "$(dirname "${BASH_SOURCE[0]}")/simulator-checks.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/simulator-capture.sh"
 
-UDID=$(bash "$(dirname "${BASH_SOURCE[0]}")/pick-iphone.sh")
+# 挑一台可用的 iPhone 模擬器（優先 iOS 26 以上）
+UDID=$(xcrun simctl list devices available -j | python3 -c '
+import json, sys, re
+data = json.load(sys.stdin)["devices"]
+best = None
+for runtime, devices in data.items():
+    m = re.search(r"iOS-(\d+)-(\d+)", runtime)
+    if not m:
+        continue
+    ver = (int(m.group(1)), int(m.group(2)))
+    if ver < (26, 0):
+        continue
+    for d in devices:
+        if d["name"].startswith("iPhone") and "Pro Max" not in d["name"]:
+            if best is None or ver > best[0]:
+                best = (ver, d["udid"], d["name"])
+if best:
+    print(best[1])
+')
+if [[ -z "${UDID}" ]]; then
+  echo "::error::找不到 iOS 26 以上的 iPhone 模擬器"
+  xcrun simctl list devices available
+  exit 1
+fi
 echo "使用模擬器 ${UDID}"
 printf '%s\n' "${UDID}" > "${OUT}/simulator-udid.txt"
 

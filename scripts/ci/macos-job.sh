@@ -59,30 +59,7 @@ bash scripts/ci/install-xcodegen.sh build/tools
 export PATH="${PWD}/build/tools/xcodegen/bin:${PATH}"
 xcodegen generate
 
-# 模擬器開機要兩分多鐘，剛開機時整台機器又特別忙；先在背景開機，和建置重疊。
-# 要等工具裝好才開：2026-12-31 同時進行時，平常 7 秒的 brew 變成 200 秒。
-# 只是為了省時間：這裡開不起來就算了，screenshots.sh 會再開一次，真的不行由它報錯
-if [[ "${CI_TASK}" == ios26 && "${CAPTURE_SCENARIOS:-smoke}" != none ]]; then
-  if SIMULATOR=$(bash scripts/ci/pick-iphone.sh); then
-    xcrun simctl boot "${SIMULATOR}" > "${EVIDENCE}/simulator-boot.log" 2>&1 &
-  else
-    echo "::warning::還找不到模擬器，等建置完再開機"
-  fi
-fi
-
-# iOS 15.5 模擬器要下載 5 GB 再解開，也和建置重疊；用到的時候才等它做完
-RUNTIME_LOG="${EVIDENCE}/ios15-runtime.log"
-if [[ "${CI_TASK}" == ios15 || "${CI_TASK}" == perf-ios15* || "${CI_TASK}" == speech-ios15 ]]; then
-  bash scripts/ci/install-ios15-runtime.sh > "${RUNTIME_LOG}" 2>&1 &
-  RUNTIME=$!
-fi
-wait_for_ios15() {
-  local code=0
-  wait "${RUNTIME}" || code=$?
-  cat "${RUNTIME_LOG}"
-  return "${code}"
-}
-
+# 先建置、再碰模擬器。2026-12-31 試過和建置重疊：iOS 26 開機讓建置慢 3～5 倍、第一張圖沒有比較早；iOS 15 安裝也只省不到 2 分鐘。
 CONFIGURATION=Debug
 SDK=iphonesimulator
 DESTINATION='generic/platform=iOS Simulator'
@@ -101,7 +78,7 @@ case "${CI_TASK}" in
     ;;
   ios15)
     bash scripts/ci/check-min-os.sh "${APP_PATH}"
-    wait_for_ios15
+    bash scripts/ci/install-ios15-runtime.sh
     bash scripts/ci/ios15-run.sh "${APP_PATH}" "${CAPTURE_SCENARIOS:-smoke}"
     ;;
   stress)
@@ -109,12 +86,12 @@ case "${CI_TASK}" in
     ;;
   perf-*)
     PERF_SYSTEM="${CI_TASK#perf-}"; PERF_SYSTEM="${PERF_SYSTEM%-map}"
-    if [[ "${PERF_SYSTEM}" == ios15 ]]; then wait_for_ios15; fi
+    if [[ "${PERF_SYSTEM}" == ios15 ]]; then bash scripts/ci/install-ios15-runtime.sh; fi
     python3 scripts/ci/performance.py --system "${PERF_SYSTEM}" --app "${APP_PATH}" --output "${EVIDENCE}/performance" \
       --set "$([[ "${CI_TASK}" == *-map ]] && echo map || echo full)"
     ;;
   speech-*)
-    if [[ "${CI_TASK}" == speech-ios15 ]]; then wait_for_ios15; fi
+    if [[ "${CI_TASK}" == speech-ios15 ]]; then bash scripts/ci/install-ios15-runtime.sh; fi
     python3 scripts/ci/speech-check.py --system "${CI_TASK#speech-}" --app "${APP_PATH}" --output "${EVIDENCE}/speech.log"
     ;;
   ipa)

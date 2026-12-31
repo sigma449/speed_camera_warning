@@ -35,7 +35,7 @@ on:
         type: boolean
         default: false
       machine:
-        description: macos-26-intel 比較慢，但不缺機器
+        description: macos-26-intel 不缺機器，但慢一倍，而且跑不了 iOS 26 模擬器
         type: string
         default: macos-26
 
@@ -45,7 +45,7 @@ permissions:
 jobs:
   run:
     runs-on: ${{ inputs.machine }}
-    timeout-minutes: ${{ inputs.machine == 'macos-26-intel' && 240 || 100 }}
+    timeout-minutes: ${{ inputs.machine == 'macos-26-intel' && 160 || 100 }}
     env:
       CI_TASK: ${{ inputs.task }}
       CI_LABEL: ${{ inputs.label }}
@@ -82,8 +82,8 @@ jobs:
           set -o pipefail
           bash scripts/ci/select-xcode.sh 2>&1 | tee "build/evidence/${CI_LABEL}/xcode-selection.log"
       - name: 建置與執行指定工作
-        # iOS 26 的 full 依機器快慢約 30～65 分鐘（2026-12-28 一次 64 分鐘）、all 更久；留 85 分鐘。Intel 慢兩倍以上。
-        timeout-minutes: ${{ inputs.machine == 'macos-26-intel' && 225 || 85 }}
+        # iOS 26 的 full 依機器快慢約 30～65 分鐘（2026-12-28 一次 64 分鐘）、all 更久；留 85 分鐘。Intel 慢一倍（2026-12-31 replay-ios15 69 分鐘）。
+        timeout-minutes: ${{ inputs.machine == 'macos-26-intel' && 145 || 85 }}
         run: |
           set -o pipefail
           bash scripts/ci/macos-job.sh 2>&1 | tee "build/evidence/${CI_LABEL}/run.log"
