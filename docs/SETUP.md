@@ -81,7 +81,9 @@ SideStore 在手機上自己續簽時，需要假裝成「iPhone 有接著電腦
 1. 打開這個專案的 GitHub 頁面 → 上方 **Actions** 分頁。
 2. 左側選「**Build IPA（未簽署，側載用）**」→ 右邊「**Run workflow**」→ 綠色按鈕 Run workflow。
    （這個 IPA 是未簽署的，SideStore 和 AltStore 都能用。）
-3. 大約 5～10 分鐘後完成（綠色勾勾；GitHub 的雲端 Mac 不夠時，等 15 分鐘會自動改用另一種，約 30 分鐘），點進那次執行，捲到最下面 **Artifacts**，下載 **SpeedCam-ipa**。
+3. 大約 5～10 分鐘後完成（綠色勾勾），點進那次執行，捲到最下面 **Artifacts**，下載 **SpeedCam-ipa**。
+   - GitHub 的雲端 Mac 不夠時，等 15 分鐘會自動改用另一種，總共約 25 分鐘。這時 GitHub 會標成**紅色叉叉**，
+     但只要最下面有 **SpeedCam-ipa** 就是做好了，照樣可以下載安裝。
    - 也可以直接用 iPhone 的 Safari 登入 GitHub 下載，省去從電腦傳檔。
 4. 解壓縮後會得到 `SpeedCam.ipa`，把它存到 iPhone 的「**檔案**」App。
    - iPhone 上點 zip 檔會自動解壓縮。
