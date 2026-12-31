@@ -220,9 +220,10 @@ def _answers(rows: list[dict]) -> dict:
 
 
 def load_geocoder(requests: list[dict], *, offline=False, recheck=False, log=print) -> Geocoder:
-    """要查的門牌／桿號都在核對過的快照裡，就不重抓原檔（四份共 300 多 MB，GitHub 上要 5 分多鐘，只為了查一百多個）。
+    """要查的門牌／桿號都在核對過的快照裡，就不重抓原檔（四份共 300 多 MB，GitHub 上要 5 分多鐘，只為了查一百多個）；
+    要查的路名都在快照裡，也不查 OSM（原本每次只有前幾個行政區查得到，其餘因服務忙碌退回快照，結果看運氣）。
 
-    recheck：仍重抓原檔，和快照的答案比對；每週更新資料時用。
+    recheck：仍上網查，和快照比對；每週更新資料時用。
     """
     addresses, saved_roads = {}, {}
     for name in ("addresses.json", "roads.json.gz"):
@@ -285,10 +286,15 @@ def load_geocoder(requests: list[dict], *, offline=False, recheck=False, log=pri
             groups.setdefault((row["city"], row["district"]), set()).update(n for n in (query.road, query.other_road) if n)
     regions = []
     online_available = not offline
+    known = []
     for (city, district), names in sorted(groups.items()):
         saved = next((r for r in saved_roads.get("regions", []) if (r["city"], r["district"]) == (city, district)), None)
         region = None
-        if online_available:
+        enough = bool(saved) and names <= set(saved["coverage"]) and not recheck and not offline
+        if enough:
+            region = saved
+            known.append(saved["version"])
+        elif online_available:
             for endpoint in OSM_ENDPOINTS:
                 try:
                     region = fetch_roads(city, district, names, endpoint)
@@ -309,6 +315,8 @@ def load_geocoder(requests: list[dict], *, offline=False, recheck=False, log=pri
                 log(f"[警告] 公告道路 {city}{district} 無可用快照，該區未驗證位置不發布")
         if region:
             regions.append(region)
+    if known:
+        log(f"公告道路：{len(known)} 個行政區要查的路名都在核對過的快照裡（{'、'.join(sorted(set(known)))}），不查 OSM")
     landmarks = saved_roads.get("landmarks", [])
     if landmarks:
         versions = "、".join(sorted({landmark["version"] for landmark in landmarks}))

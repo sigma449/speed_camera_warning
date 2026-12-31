@@ -13,8 +13,8 @@ python3 -m pytest -q                     # 預設快測試（不含 slow）
 
 互不相關的來源在背景同時下載（2026-12-31），同一個網站最多兩個連線；取用、合併和 log 的順序固定，不因誰先下載完而改變。
 測試一律不能連外（`tests/conftest.py`），新來源要準備替身。
-公告的門牌／桿號如果都在 `snapshots/geocoding` 查過，就不重抓四份官方原檔（300 多 MB）；有新地址才下載。
-`--recheck-addresses` 仍重抓並和快照比對，每週更新資料時用；答案不同會警告「快照需要更新」。
+公告的門牌／桿號／路名如果都在 `snapshots/geocoding` 查過，就不重抓四份官方原檔（300 多 MB）、不查 OSM；有新地址才上網查。
+`--recheck-addresses` 仍上網查，每週更新資料時用；門牌／桿號的答案和快照不同會警告「快照需要更新」。
 
 快／僅 slow／全部測試指令統一見根目錄 `CLAUDE.md` 的「建置與測試」；
 改 CI 腳本或 workflow 另跑 slow，CI 的 Python job 始終全部執行。

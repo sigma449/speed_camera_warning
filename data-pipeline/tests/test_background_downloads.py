@@ -49,7 +49,7 @@ def test_unreachable_sites_are_waited_for_together_and_fall_back_in_order(monkey
     assert [line.split()[1] for line in live_log if "下載／驗證失敗" in line] == [s.id for s in chosen]
 
 
-def test_one_site_never_sees_more_than_two_connections(monkeypatch):
+def test_one_site_never_sees_more_than_two_connections_and_overpass_only_one(monkeypatch):
     active, most, lock = {}, {}, threading.Lock()
 
     class Response(io.BytesIO):
@@ -72,10 +72,10 @@ def test_one_site_never_sees_more_than_two_connections(monkeypatch):
 
     monkeypatch.setattr(sources.urllib.request, "urlopen",
                         lambda request, **kwargs: Response(urllib.parse.urlsplit(request.full_url).netloc))
-    urls = [f"https://{site}.example/{n}" for n in range(6) for site in ("a", "b")]
+    urls = [f"https://{site}.example/{n}" for n in range(6) for site in ("a", "b", "overpass-test")]
     loads = [sources.Background(lambda log, url=url: sources.http_get(url)) for url in urls]
     assert [load.result() for load in loads] == [b"ok"] * len(urls)
-    assert most == {"a.example": sources.SITE_LIMIT, "b.example": sources.SITE_LIMIT}
+    assert most == {"a.example": sources.SITE_LIMIT, "b.example": sources.SITE_LIMIT, "overpass-test.example": 1}
 
 
 def test_blocked_mileposts_stop_a_release_build_before_other_downloads(monkeypatch, tmp_path, capsys):

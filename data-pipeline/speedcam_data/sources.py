@@ -63,12 +63,14 @@ def ascii_url(url: str) -> str:
     ))
 
 
-SITE_LIMIT = 2  # 同一個網站同時最多連幾個，避免對方以為是大量存取（Overpass 每個 IP 也只給 2 個）
+SITE_LIMIT = 2  # 同一個網站同時最多連幾個，避免對方以為是大量存取
 _sites: dict[str, threading.Semaphore] = {}
 
 
 def site(url: str) -> threading.Semaphore:
-    return _sites.setdefault(urllib.parse.urlsplit(url).netloc, threading.Semaphore(SITE_LIMIT))
+    host = urllib.parse.urlsplit(url).netloc
+    # Overpass 是公共服務，同時兩個就會回 429（2026-12-31），一次只查一個
+    return _sites.setdefault(host, threading.Semaphore(1 if host.startswith("overpass") else SITE_LIMIT))
 
 
 class Background:

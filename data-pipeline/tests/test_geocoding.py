@@ -196,7 +196,7 @@ def test_live_reference_and_overpass_failure_use_small_snapshot_with_explicit_wa
     monkeypatch.setattr(refs, "_fetch_references", unavailable)
     monkeypatch.setattr(refs, "fetch_roads", unavailable)
     logs = []
-    g = refs.load_geocoder([dict(city="新北市", district="新店區", address="測試路100號")], log=logs.append)
+    g = refs.load_geocoder([dict(city="新北市", district="新店區", address="測試路100號")], recheck=True, log=logs.append)
     assert g.locate("新北市", "新店區", "測試路100號").method == "door"
     assert len(calls) == 3 and sum("使用 repo" in message for message in logs) == 2
     assert any("線上查核失敗" in message for message in logs) and any("OSM 定位服務本次不可用" in message for message in logs)
@@ -233,18 +233,30 @@ def test_official_files_are_downloaded_only_for_new_addresses_or_a_recheck(monke
     saved = dict(sources=[source], areas={"新北市": {}}, records=[reference()],
                  coverage=[["新北市", "新店區", "door", f"測試路{n}號"] for n in (100, 101)])
     monkeypatch.setattr(refs, "_snapshot", lambda name: saved if name == "addresses.json" else dict(regions=[region()]))
-    monkeypatch.setattr(refs, "fetch_roads", lambda *args: region())
-    calls = []
+    monkeypatch.setattr(refs, "fetch_roads", lambda *args: roads.append(args) or region())
+    calls, roads = [], []
     monkeypatch.setattr(refs, "_fetch_references", lambda *args: calls.append(args) or (
         [reference(), reference(key="測試路102號", lat=25.0005)], 100))
     logs = []
     requests = [dict(city="新北市", district="新店區", address=f"測試路{n}號") for n in numbers]
     g = refs.load_geocoder(requests, recheck=recheck, log=logs.append)
     assert len(calls) == downloads
+    assert len(roads) == recheck, "路名都在快照裡，只有每週核對才查 OSM"
     assert {n: g.locate("新北市", "新店區", f"測試路{n}號").reason_code or "找到" for n in numbers} == {
         n: "door_not_found" if n == 101 else "找到" for n in numbers}
     assert any("不重抓原檔" in line for line in logs) == (downloads == 0)
     assert not any("[警告]" in line for line in logs), logs
+
+
+def test_a_road_the_snapshot_never_saw_is_still_looked_up_online(monkeypatch):
+    saved = dict(sources=[], areas={}, records=[], coverage=[])
+    monkeypatch.setattr(refs, "_snapshot", lambda name: saved if name == "addresses.json" else dict(regions=[region()]))
+    asked = []
+    monkeypatch.setattr(refs, "fetch_roads", lambda city, district, names, endpoint: asked.append((district, names)) or region())
+    logs = []
+    refs.load_geocoder([dict(city="新北市", district="新店區", address="新開的路5號"),
+                        dict(city="新北市", district="新店區", address="測試路100號")], log=logs.append)
+    assert asked == [("新店區", {"新開的路", "測試路"})] and not any("不查 OSM" in line for line in logs)
 
 
 def test_recheck_warns_when_the_official_file_no_longer_agrees_with_the_snapshot(monkeypatch):
