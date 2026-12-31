@@ -82,7 +82,13 @@ jobs:
     needs: [changes, data, tests, ios-build-3]
     if: always() && needs.ios-build-3.result == 'abandoned'
     uses: ./.github/workflows/_macos.yml
-    with: *ios_build
+    with:
+      task: ios26
+      label: ios26
+      manifest-sha: ${{ needs.data.outputs.manifest-sha }}
+      screenshots: ${{ inputs.screenshots && inputs.screenshots != 'auto' && inputs.screenshots || needs.changes.outputs.screenshots }}
+      print-screenshots: ${{ inputs.print-screenshots || false }}
+      machine: macos-26-intel
   summary:
     if: always()
     needs: [changes, data, tests, ios-build, ios-build-2, ios-build-3, ios-build-4]

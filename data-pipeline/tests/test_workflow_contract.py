@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -149,10 +150,23 @@ def test_a_mac_that_never_came_is_asked_for_again_in_the_same_run(name, mac):
         again = jobs[f"{mac}-{number}"]
         assert again["if"] == f"always() && needs.{before}.result == 'abandoned'", "真的失敗不能自動重試到綠"
         assert again["needs"] == [*first["needs"], before]
-        assert (again["uses"], again["with"]) == (first["uses"], first["with"])
+        # 最後一次改要不缺機器的 Intel，其他都一樣
+        machine = {"machine": "macos-26-intel"} if number == 4 else {}
+        assert (again["uses"], again["with"]) == (first["uses"], {**first["with"], **machine})
         before = f"{mac}-{number}"
         assert before in jobs["summary"]["needs"]
     assert mac in jobs["summary"]["needs"]
+
+
+def test_the_slower_machine_gets_more_time_and_does_not_cancel_the_usual_one():
+    mac = workflow("_macos.yml")["jobs"]["run"]
+    [step] = [step for step in mac["steps"] if "macos-job.sh" in step.get("run", "")]
+    whole, main = (re.fullmatch(r"\$\{\{ inputs\.machine == 'macos-26-intel' && (\d+) \|\| (\d+) \}\}", item["timeout-minutes"]).groups()
+                   for item in (mac, step))
+    assert all(int(a) >= int(b) + 15 for a, b in zip(whole, main)), "主步驟逾時後還要留時間收證據"
+    build = workflow("build-ipa.yml")
+    assert "inputs.machine" in build["concurrency"]["group"]
+    assert build["jobs"]["acceptance"]["with"]["machine"] == "${{ inputs.machine }}"
 
 
 def test_acceptance_publishes_the_ipa_only_after_every_independent_gate():

@@ -55,7 +55,8 @@ PY
   exit 0
 fi
 
-brew install --quiet xcodegen
+bash scripts/ci/install-xcodegen.sh build/tools
+export PATH="${PWD}/build/tools/xcodegen/bin:${PATH}"
 xcodegen generate
 
 # 模擬器開機要兩分多鐘，剛開機時整台機器又特別忙；先在背景開機，和建置重疊。
@@ -68,6 +69,19 @@ if [[ "${CI_TASK}" == ios26 && "${CAPTURE_SCENARIOS:-smoke}" != none ]]; then
     echo "::warning::還找不到模擬器，等建置完再開機"
   fi
 fi
+
+# iOS 15.5 模擬器要下載 5 GB 再解開，也和建置重疊；用到的時候才等它做完
+RUNTIME_LOG="${EVIDENCE}/ios15-runtime.log"
+if [[ "${CI_TASK}" == ios15 || "${CI_TASK}" == perf-ios15* || "${CI_TASK}" == speech-ios15 ]]; then
+  bash scripts/ci/install-ios15-runtime.sh > "${RUNTIME_LOG}" 2>&1 &
+  RUNTIME=$!
+fi
+wait_for_ios15() {
+  local code=0
+  wait "${RUNTIME}" || code=$?
+  cat "${RUNTIME_LOG}"
+  return "${code}"
+}
 
 CONFIGURATION=Debug
 SDK=iphonesimulator
@@ -87,7 +101,7 @@ case "${CI_TASK}" in
     ;;
   ios15)
     bash scripts/ci/check-min-os.sh "${APP_PATH}"
-    bash scripts/ci/install-ios15-runtime.sh
+    wait_for_ios15
     bash scripts/ci/ios15-run.sh "${APP_PATH}" "${CAPTURE_SCENARIOS:-smoke}"
     ;;
   stress)
@@ -95,12 +109,12 @@ case "${CI_TASK}" in
     ;;
   perf-*)
     PERF_SYSTEM="${CI_TASK#perf-}"; PERF_SYSTEM="${PERF_SYSTEM%-map}"
-    if [[ "${PERF_SYSTEM}" == ios15 ]]; then bash scripts/ci/install-ios15-runtime.sh; fi
+    if [[ "${PERF_SYSTEM}" == ios15 ]]; then wait_for_ios15; fi
     python3 scripts/ci/performance.py --system "${PERF_SYSTEM}" --app "${APP_PATH}" --output "${EVIDENCE}/performance" \
       --set "$([[ "${CI_TASK}" == *-map ]] && echo map || echo full)"
     ;;
   speech-*)
-    if [[ "${CI_TASK}" == speech-ios15 ]]; then bash scripts/ci/install-ios15-runtime.sh; fi
+    if [[ "${CI_TASK}" == speech-ios15 ]]; then wait_for_ios15; fi
     python3 scripts/ci/speech-check.py --system "${CI_TASK#speech-}" --app "${APP_PATH}" --output "${EVIDENCE}/speech.log"
     ;;
   ipa)

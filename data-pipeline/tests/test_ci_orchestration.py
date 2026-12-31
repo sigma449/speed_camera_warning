@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -203,6 +204,50 @@ exit 43''')
     assert result.returncode == 42, result.stdout + result.stderr
     calls = tmp_path / "simulator-calls"
     assert (calls.read_text(encoding="utf-8") if calls.exists() else "") == ("simctl boot test-device\n" if booted else "")
+
+
+@pytest.mark.parametrize("problem", [None, "curl", "shasum"])
+def test_prebuilt_xcodegen_is_used_only_when_it_matches_the_recorded_checksum(tmp_path, problem):
+    tools, environment = shell_workspace(tmp_path)
+    tool(tools, "curl", "exit 22" if problem == "curl" else 'while [[ "$1" != -o ]]; do shift; done; echo zip > "$2"')
+    tool(tools, "shasum", "cat >> checksum; exit " + ("1" if problem == "shasum" else "0"))
+    tool(tools, "unzip", '''mkdir -p "$4/xcodegen/bin"
+printf '#!/usr/bin/env bash\\necho Version: test\\n' > "$4/xcodegen/bin/xcodegen"
+chmod +x "$4/xcodegen/bin/xcodegen"''')
+    tool(tools, "brew", 'echo "$*" >> brew-calls')
+    for _ in range(2):
+        result = bash("scripts/ci/install-xcodegen.sh", "build/tools", cwd=tmp_path, env=environment)
+        assert result.returncode == 0, result.stdout + result.stderr
+    brew = tmp_path / "brew-calls"
+    assert brew.exists() == bool(problem) and (tmp_path / "build/tools/xcodegen/bin/xcodegen").exists() == (not problem)
+    if problem != "curl":
+        checks = (tmp_path / "checksum").read_text(encoding="utf-8").splitlines()
+        assert len(checks) == (2 if problem else 1), "已經有了就不重抓"
+        assert re.fullmatch(r"[0-9a-f]{64}  build/tools/xcodegen\.zip", checks[0])
+
+
+@pytest.mark.parametrize("installed", [True, False])
+def test_ios15_simulator_is_installed_during_the_build_and_awaited_before_use(tmp_path, installed):
+    tools, environment = shell_workspace(tmp_path)
+    for name in ("brew", "xcodegen"):
+        tool(tools, name, "exit 0")
+    scripts = tmp_path / "scripts" / "ci"
+    (scripts / "install-ios15-runtime.sh").write_text(
+        "echo 開始 >> order\nwhile [[ ! -f built ]]; do command -p sleep 0.1; done\ncommand -p sleep 0.5\n"
+        f"echo 裝好 >> order; echo 安裝紀錄; exit {0 if installed else 9}\n", encoding="utf-8", newline="\n")
+    (scripts / "check-min-os.sh").write_text("exit 0\n", encoding="utf-8", newline="\n")
+    (scripts / "ios15-run.sh").write_text("echo 執行 >> order\n", encoding="utf-8", newline="\n")
+    # 建置要看到安裝已經開始才結束；改回建置完才安裝，這裡就等不到
+    tool(tools, "xcodebuild", '''for attempt in {1..100}; do
+  if [[ -f order ]]; then echo 建置完 >> order; touch built; exit 0; fi
+  command -p sleep 0.1
+done
+exit 43''')
+    environment.update(CI_TASK="ios15", CI_LABEL="runtime-contract", CAPTURE_SCENARIOS="full")
+    result = bash("scripts/ci/macos-job.sh", cwd=tmp_path, env=environment)
+    assert result.returncode == (0 if installed else 9), result.stdout + result.stderr
+    assert "安裝紀錄" in result.stdout
+    assert (tmp_path / "order").read_text(encoding="utf-8").split() == ["開始", "建置完", "裝好", *(["執行"] if installed else [])]
 
 
 def test_a_simulator_that_is_not_ready_yet_does_not_stop_the_build(tmp_path):

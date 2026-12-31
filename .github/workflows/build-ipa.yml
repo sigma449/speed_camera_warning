@@ -15,6 +15,11 @@ on:
         description: 將 base64 縮圖印入 log（預設只提供 artifact）
         type: boolean
         default: false
+      machine:
+        description: 一般的 Mac 分不到時改用 macos-26-intel，幾秒就有，但慢兩倍以上
+        type: choice
+        options: [macos-26, macos-26-intel]
+        default: macos-26
   push:
     tags: ["v*"]
 
@@ -22,7 +27,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ipa-${{ github.ref }}-${{ inputs.acceptance && 'acceptance' || 'standalone' }}-${{ inputs.screenshots || 'full' }}
+  group: ipa-${{ github.ref }}-${{ inputs.acceptance && 'acceptance' || 'standalone' }}-${{ inputs.screenshots || 'full' }}-${{ inputs.machine || 'macos-26' }}
   cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
@@ -32,6 +37,7 @@ jobs:
     with:
       screenshots: ${{ inputs.screenshots }}
       print-screenshots: ${{ inputs.print-screenshots }}
+      machine: ${{ inputs.machine }}
   data:
     if: github.event_name != 'workflow_dispatch' || !inputs.acceptance
     uses: ./.github/workflows/_prepare-data.yml
@@ -44,3 +50,4 @@ jobs:
       task: ipa
       label: ipa
       manifest-sha: ${{ needs.data.outputs.manifest-sha }}
+      machine: ${{ inputs.machine || 'macos-26' }}

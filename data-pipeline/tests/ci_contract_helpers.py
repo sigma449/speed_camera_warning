@@ -20,6 +20,7 @@ def shell_workspace(tmp_path, *, wait_seconds=0):
     tool(tools, "sleep", 'if [[ "${CI_CONTRACT_WAIT_SECONDS:-0}" != 0 ]]; then\n'
                         '  command -p sleep "${CI_CONTRACT_WAIT_SECONDS}"\n'
                         'fi')
+    tool(tools, "curl", "echo 測試不上網 >&2; exit 6")
     return tools, env
 
 

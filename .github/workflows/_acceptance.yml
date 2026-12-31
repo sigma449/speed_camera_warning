@@ -9,6 +9,9 @@ on:
       print-screenshots:
         type: boolean
         default: false
+      machine:
+        type: string
+        default: macos-26
 
 permissions:
   contents: read
@@ -24,7 +27,7 @@ jobs:
     with:
       manifest-sha: ${{ needs.data.outputs.manifest-sha }}
   # GitHub 的 Mac 不夠用時，等 15 分鐘還沒分到就丟掉工作（結果是 abandoned，2026-12 有四成），所以只要兩台，
-  # 而且在同一輪再要，最多四次。真的失敗不重試，要不要重跑由人決定。
+  # 而且在同一輪再要，最多四次；第四次改要 Intel 的，慢兩倍以上但不缺。真的失敗不重試，要不要重跑由人決定。
   ios26:
     needs: [data, tests]
     uses: ./.github/workflows/_macos.yml
@@ -35,6 +38,7 @@ jobs:
       screenshots: ${{ inputs.screenshots }}
       print-screenshots: ${{ inputs.print-screenshots }}
       acceptance: true
+      machine: ${{ inputs.machine }}
   ios26-2:
     needs: [data, tests, ios26]
     if: always() && needs.ios26.result == 'abandoned'
@@ -49,7 +53,14 @@ jobs:
     needs: [data, tests, ios26-3]
     if: always() && needs.ios26-3.result == 'abandoned'
     uses: ./.github/workflows/_macos.yml
-    with: *ios26
+    with:
+      task: ios26
+      label: ios26
+      manifest-sha: ${{ needs.data.outputs.manifest-sha }}
+      screenshots: ${{ inputs.screenshots }}
+      print-screenshots: ${{ inputs.print-screenshots }}
+      acceptance: true
+      machine: macos-26-intel
   replay-ios15:
     needs: [data, tests]
     uses: ./.github/workflows/_macos.yml
@@ -61,6 +72,7 @@ jobs:
       screenshots: ${{ inputs.screenshots }}
       print-screenshots: ${{ inputs.print-screenshots }}
       acceptance: true
+      machine: ${{ inputs.machine }}
   replay-ios15-2:
     needs: [data, tests, replay-ios15]
     if: always() && needs.replay-ios15.result == 'abandoned'
@@ -75,7 +87,15 @@ jobs:
     needs: [data, tests, replay-ios15-3]
     if: always() && needs.replay-ios15-3.result == 'abandoned'
     uses: ./.github/workflows/_macos.yml
-    with: *replay_ios15
+    with:
+      task: parts
+      label: replay-ios15
+      parts: replay-1108 replay-1107 replay-tunnels ipa ios15
+      manifest-sha: ${{ needs.data.outputs.manifest-sha }}
+      screenshots: ${{ inputs.screenshots }}
+      print-screenshots: ${{ inputs.print-screenshots }}
+      acceptance: true
+      machine: macos-26-intel
   summary:
     if: always()
     needs: [data, tests, ios26, ios26-2, ios26-3, ios26-4,
